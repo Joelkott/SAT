@@ -12,6 +12,8 @@ interface SplitLyricsViewProps {
   songId?: string;
   /** Remote scroll (phone controller); a new `seq` triggers one scroll. */
   scrollCommand?: ScrollCommand;
+  /** Section to shade (first block of a lib/sections section), or null. */
+  highlightBlock?: number | null;
 }
 
 /** Either a relative step (`dir` + `amount`, older phones) or an absolute
@@ -56,7 +58,7 @@ function loadLayout(songId?: string): Pane[] {
   }
 }
 
-export default function SplitLyricsView({ lyrics, zoomLevel, language, textAlign = 'center', songId, scrollCommand }: SplitLyricsViewProps) {
+export default function SplitLyricsView({ lyrics, zoomLevel, language, textAlign = 'center', songId, scrollCommand, highlightBlock = null }: SplitLyricsViewProps) {
   const [panes, setPanes] = useState<Pane[]>(() => loadLayout(songId));
   const [draggingIndex, setDraggingIndex] = useState<number | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -281,6 +283,7 @@ export default function SplitLyricsView({ lyrics, zoomLevel, language, textAlign
           text={lyrics}
           lineHeight={indic ? spacing.line + INDIC_EXTRA : spacing.line}
           paragraphSpacing={spacing.paragraph}
+          highlightBlock={highlightBlock}
         />
       </pre>
     </div>

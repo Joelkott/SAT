@@ -1,7 +1,8 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type CSSProperties } from 'react';
 import { displayConfigApi } from '@/lib/api';
+import { parseSections } from '@/lib/sections';
 
 // Lyrics support one inline format: **bold**. Stored as plain text markers so
 // the backend, search, and ProPresenter pipelines stay untouched.
@@ -83,34 +84,81 @@ export function useLyricSpacing(): { line: number; paragraph: number } {
 
 export const INDIC_EXTRA = 0.3;
 
+/** Background behind a highlighted section (display + laptop preview).
+ *  White text on this stays far above WCAG AAA contrast (~17:1). */
+export const SECTION_HIGHLIGHT_BG = 'rgba(255, 255, 255, 0.09)';
+const HL_PAD_EM = 0.3; // breathing room around the highlighted text
+
 /** Render lyrics as section blocks so the gap between sections (blank lines in
  *  the source) is controlled by paragraphSpacing instead of a literal blank
- *  line. paragraph = 1 reproduces the old single-blank-line look; 0 is flush. */
+ *  line. paragraph = 1 reproduces the old single-blank-line look; 0 is flush.
+ *
+ *  highlightBlock: a section's first block (lib/sections). That section — up
+ *  to the next labelled section — gets a soft lighter background. Padding is
+ *  offset by equal negative margins, so the text never moves. */
 export function LyricBlocks({
   text,
   lineHeight,
   paragraphSpacing,
+  highlightBlock = null,
 }: {
   text?: string | null;
   lineHeight: number;
   paragraphSpacing: number;
+  highlightBlock?: number | null;
 }) {
   // Same split as lib/sections.splitBlocks: data-block is the section-jump target.
   const blocks = (text || '').split(/\n{2,}/);
+  let hlStart = -1;
+  let hlEnd = -1; // exclusive
+  if (highlightBlock !== null && highlightBlock >= 0) {
+    const secs = parseSections(text);
+    const k = secs.findIndex((s) => s.block === highlightBlock);
+    if (k >= 0) {
+      hlStart = highlightBlock;
+      hlEnd = k + 1 < secs.length ? secs[k + 1].block : blocks.length;
+    }
+  }
   return (
     <>
-      {blocks.map((block, i) => (
-        <div
-          key={i}
-          data-block={i}
-          style={{
-            lineHeight,
-            marginTop: i === 0 ? 0 : `${paragraphSpacing}em`,
-          }}
-        >
-          <FormattedLyrics text={block} />
-        </div>
-      ))}
+      {blocks.map((block, i) => {
+        const on = i >= hlStart && i < hlEnd;
+        const first = i === hlStart;
+        const last = i === hlEnd - 1;
+        const gap = i === 0 ? 0 : paragraphSpacing;
+        const style: CSSProperties = {
+          lineHeight,
+          marginTop: `${gap}em`,
+          // Always present so the highlight fades in/out instead of popping.
+          transition: 'background-color 300ms ease',
+          backgroundColor: on ? SECTION_HIGHLIGHT_BG : 'transparent',
+        };
+        if (on) {
+          style.marginLeft = style.marginRight = `-${HL_PAD_EM}em`;
+          style.paddingLeft = style.paddingRight = `${HL_PAD_EM}em`;
+          if (first) {
+            style.paddingTop = `${HL_PAD_EM}em`;
+            style.marginTop = `${gap - HL_PAD_EM}em`;
+          } else {
+            // Inner gaps are filled with padding instead of margin so the
+            // section reads as one continuous region.
+            style.marginTop = 0;
+            style.paddingTop = `${gap}em`;
+          }
+          if (last) {
+            style.paddingBottom = `${HL_PAD_EM}em`;
+            style.marginBottom = `-${HL_PAD_EM}em`;
+          }
+          const r = '0.35em';
+          style.borderTopLeftRadius = style.borderTopRightRadius = first ? r : 0;
+          style.borderBottomLeftRadius = style.borderBottomRightRadius = last ? r : 0;
+        }
+        return (
+          <div key={i} data-block={i} data-highlight={on || undefined} style={style}>
+            <FormattedLyrics text={block} />
+          </div>
+        );
+      })}
     </>
   );
 }

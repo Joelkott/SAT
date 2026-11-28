@@ -55,6 +55,9 @@ function SongsPanel({ onSongPingChange }: SongsPanelProps, ref: ForwardedRef<Son
   const [songs, setSongs] = useState<Song[]>([]);
   const [selectedSong, setSelectedSong] = useState<Song | null>(null);
   const [liveSong, setLiveSong] = useState<Song | null>(null);
+  // Section the phone remote jumped to (lib/sections block); shaded in the
+  // live preview like on the display. Cleared by free scrolling / new song.
+  const [liveSectionBlock, setLiveSectionBlock] = useState<number | null>(null);
   // Live song id, updated synchronously (two quick remote "next" commands must
   // see the new live id before React re-renders).
   const liveSongIdRef = useRef<string | null>(null);
@@ -396,6 +399,7 @@ function SongsPanel({ onSongPingChange }: SongsPanelProps, ref: ForwardedRef<Son
     recordOpen(song.id);
     liveSongIdRef.current = song.id;
     setLiveSong(song);
+    setLiveSectionBlock(null);
     setSelectedSong(song);
     setShowPreviewModal(false);
     // reset splitter on live change
@@ -587,6 +591,7 @@ function SongsPanel({ onSongPingChange }: SongsPanelProps, ref: ForwardedRef<Son
         setSelectedSong(null);
         liveSongIdRef.current = null;
         setLiveSong(null);
+        setLiveSectionBlock(null);
         localStorage.removeItem('lyrics-display-current');
         displayChannelRef.current?.postMessage({ type: 'clear' });
         publishLive(null);
@@ -666,6 +671,7 @@ function SongsPanel({ onSongPingChange }: SongsPanelProps, ref: ForwardedRef<Son
     if (isGuest()) return;
     liveSongIdRef.current = null;
     setLiveSong(null);
+    setLiveSectionBlock(null);
     localStorage.removeItem('lyrics-display-current');
     displayChannelRef.current?.postMessage({ type: 'clear', blank: true });
     publishLive(null);
@@ -765,6 +771,7 @@ function SongsPanel({ onSongPingChange }: SongsPanelProps, ref: ForwardedRef<Son
   const scroll = async (dir: 1 | -1, amount: 'step' | 'page'): Promise<PanelResult> => {
     if (isGuest()) return VIEW_ONLY;
     if (!remoteLiveSong()) return { ok: false, message: 'Nothing live to scroll' };
+    setLiveSectionBlock(null);
     displayChannelRef.current?.postMessage({ type: 'scroll', dir, amount });
     return { ok: true };
   };
@@ -787,6 +794,7 @@ function SongsPanel({ onSongPingChange }: SongsPanelProps, ref: ForwardedRef<Son
     if (!songId) return { ok: false, message: 'Nothing live to scroll' };
     if (ratio === null) return { ok: true, message: `${Math.round(displayPosition(songId) * 100)}%` };
     const to = Math.min(1, Math.max(0, ratio));
+    setLiveSectionBlock(null);
     displayChannelRef.current?.postMessage({ type: 'scroll', to });
     return { ok: true, message: `${Math.round(to * 100)}%` };
   };
@@ -800,6 +808,7 @@ function SongsPanel({ onSongPingChange }: SongsPanelProps, ref: ForwardedRef<Son
     const section = parseSections(live.music_ministry_lyrics || live.display_lyrics).find((s) => s.block === block);
     if (!section) return { ok: false, message: 'Section not in the live song' };
     displayChannelRef.current?.postMessage({ type: 'scroll', block });
+    setLiveSectionBlock(block);
     return { ok: true, message: section.name };
   };
 
@@ -1206,6 +1215,7 @@ function SongsPanel({ onSongPingChange }: SongsPanelProps, ref: ForwardedRef<Son
                   badge="LIVE"
                   badgeClass="text-live"
                   scrollScope="live"
+                  highlightBlock={liveSectionBlock}
                   overlay={
                     <ZoomControls
                       value={zoomLevel}
@@ -1433,8 +1443,10 @@ function ZoomControls({ value, onChange }: { value: number; onChange: (z: number
 }
 
 // Scaled 1920x1080 replica of the display window.
-function SongReplica({ song, zoom, emptyText, badge, badgeClass, overlay, scrollScope }: {
+function SongReplica({ song, zoom, emptyText, badge, badgeClass, overlay, scrollScope, highlightBlock = null }: {
   song: Song | null;
+  /** Section to shade and bring into view (phone section jump). */
+  highlightBlock?: number | null;
   zoom: number;
   emptyText: string;
   badge: string;
@@ -1456,6 +1468,21 @@ function SongReplica({ song, zoom, emptyText, badge, badgeClass, overlay, scroll
     return () => ro.disconnect();
   }, []);
   const spacing = useLyricSpacing();
+  // Follow a phone section jump: scroll the monitor so the shaded section
+  // starts near the top, like the display.
+  const paneElRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (highlightBlock === null) return;
+    const pane = paneElRef.current;
+    const blk = pane?.querySelector<HTMLElement>(`[data-block="${highlightBlock}"]`);
+    if (!pane || !blk) return;
+    // Everything here is drawn at 1920px and scaled down; convert the on-screen
+    // distance back into the pane's own pixels.
+    const scale = pane.getBoundingClientRect().width / pane.offsetWidth || 1;
+    const delta = (blk.getBoundingClientRect().top - pane.getBoundingClientRect().top) / scale;
+    const lh = parseFloat(getComputedStyle(blk).lineHeight) || 0;
+    pane.scrollTo({ top: Math.max(0, pane.scrollTop + delta - 2 * lh * zoom), behavior: 'smooth' });
+  }, [highlightBlock, song?.id, zoom]);
   return (
     <div ref={boxRef} className="bg-black rounded-lg border border-edge overflow-hidden aspect-video w-full relative">
       <span className={`absolute top-2 left-2 z-10 text-[10px] font-bold tracking-widest bg-black/60 px-1.5 py-0.5 rounded ${badgeClass}`}>
@@ -1472,7 +1499,7 @@ function SongReplica({ song, zoom, emptyText, badge, badgeClass, overlay, scroll
           style={{ width: 1920, height: 1080, transform: `scale(${w / 1920})`, transformOrigin: 'top left' }}
         >
           <div
-            ref={scrollMemory.paneRef(0)}
+            ref={(el) => { scrollMemory.paneRef(0)(el); paneElRef.current = el; }}
             onScroll={scrollMemory.onPaneScroll(0)}
             className="h-full w-full overflow-y-auto p-12"
           >
@@ -1485,6 +1512,7 @@ function SongReplica({ song, zoom, emptyText, badge, badgeClass, overlay, scroll
                     text={song.music_ministry_lyrics || song.display_lyrics}
                     lineHeight={['malayalam', 'hindi', 'tamil', 'telugu', 'kannada'].includes((song.language || '').toLowerCase()) ? spacing.line + INDIC_EXTRA : spacing.line}
                     paragraphSpacing={spacing.paragraph}
+                    highlightBlock={highlightBlock}
                   />
                 </pre>
               </div>

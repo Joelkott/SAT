@@ -101,6 +101,8 @@ export default function Display() {
   const [zoomLevel, setZoomLevel] = useState(1.0);
   // Latest remote scroll request; seq bumps so repeats still trigger.
   const [scrollCmd, setScrollCmd] = useState<ScrollCommand>({ seq: 0 });
+  // Section chosen from the phone (lib/sections block), shaded on screen.
+  const [highlightBlock, setHighlightBlock] = useState<number | null>(null);
   const [showControls, setShowControls] = useState(true);
   const controlsTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
@@ -197,6 +199,7 @@ export default function Display() {
       const data = event.data;
       if (data?.type === 'song' && data.song) {
         setSong(data.song as DisplaySong);
+        setHighlightBlock(null);
         setScripture(null);
         setBlanked(false);
         try {
@@ -215,6 +218,7 @@ export default function Display() {
       }
       if (data?.type === 'clear') {
         setSong(null);
+        setHighlightBlock(null);
         setScripture(null);
         localStorage.removeItem('lyrics-display-current');
         // Songs-tab live Clear sends blank: true (black, like Bible Clear);
@@ -227,11 +231,15 @@ export default function Display() {
         const amount: 'step' | 'page' = data.amount === 'page' ? 'page' : 'step';
         const dir: 1 | -1 = data.dir;
         setScrollCmd((s) => ({ seq: s.seq + 1, dir, amount }));
+        setHighlightBlock(null);
       } else if (data?.type === 'scroll' && Number.isInteger(data.block) && data.block >= 0) {
+        // Section jump: scroll there and shade that section.
         setScrollCmd((s) => ({ seq: s.seq + 1, block: data.block }));
+        setHighlightBlock(data.block);
       } else if (data?.type === 'scroll' && typeof data.to === 'number' && Number.isFinite(data.to)) {
         const to = Math.min(1, Math.max(0, data.to));
         setScrollCmd((s) => ({ seq: s.seq + 1, to }));
+        setHighlightBlock(null); // free scrolling leaves the chosen section behind
       }
       if (data?.type === 'zoom' && typeof data.zoomLevel === 'number') {
         setZoomLevel(data.zoomLevel);
@@ -316,7 +324,7 @@ export default function Display() {
       ) : blanked ? (
         <div className="h-full w-full bg-black" />
       ) : song ? (
-        <SplitLyricsView lyrics={song.music_ministry_lyrics || song.display_lyrics || ''} zoomLevel={zoomLevel} language={song.language} textAlign={textAlign} songId={song.id} scrollCommand={scrollCmd} />
+        <SplitLyricsView lyrics={song.music_ministry_lyrics || song.display_lyrics || ''} zoomLevel={zoomLevel} language={song.language} textAlign={textAlign} songId={song.id} scrollCommand={scrollCmd} highlightBlock={highlightBlock} />
       ) : (
         <div className="h-full w-full flex items-center justify-center">
           <div className="text-center">
