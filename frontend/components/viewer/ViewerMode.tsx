@@ -319,6 +319,7 @@ export default function ViewerMode({ readOnly, fontSize, settingsButton }: Viewe
         readOnly={readOnly}
         onPick={(s) => openFrom('all', s.id)}
         onQueued={loadQueue}
+        queuedIds={new Set(queue.map((q) => q.song_id))}
       />
     </div>
   );

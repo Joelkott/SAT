@@ -10,6 +10,8 @@ interface SearchSheetProps {
   readOnly: boolean;
   onPick: (song: Song) => void;
   onQueued: () => void;
+  /** Songs already in the queue: shown as "✓ Added" instead of "+ Queue". */
+  queuedIds?: Set<string>;
 }
 
 const MAX_RESULTS = 30;
@@ -17,7 +19,7 @@ const MAX_RESULTS = 30;
 // Bottom-sheet song search. Uses the search endpoint only (never the full song
 // list — too large for a phone). Tap a result to browse it locally; non-guest
 // roles also get "+ Queue".
-export default function SearchSheet({ open, onClose, readOnly, onPick, onQueued }: SearchSheetProps) {
+export default function SearchSheet({ open, onClose, readOnly, onPick, onQueued, queuedIds }: SearchSheetProps) {
   const kb = useKeyboard();
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<Song[]>([]);
@@ -62,11 +64,11 @@ export default function SearchSheet({ open, onClose, readOnly, onPick, onQueued 
     if (readOnly) return;
     try {
       await queueApi.add(song.id);
-      setNotice((n) => ({ ...n, [song.id]: 'Queued' }));
-      onQueued();
+      onQueued(); // reloads the queue, which flips this row to "✓ Added"
     } catch (err: any) {
-      const msg = err?.response?.status === 409 ? 'Already queued' : 'Failed';
-      setNotice((n) => ({ ...n, [song.id]: msg }));
+      // Already queued (e.g. from another phone): resync so it shows "✓ Added".
+      if (err?.response?.status === 409) { onQueued(); return; }
+      setNotice((n) => ({ ...n, [song.id]: 'Failed' }));
     }
   };
 
@@ -114,7 +116,9 @@ export default function SearchSheet({ open, onClose, readOnly, onPick, onQueued 
                 <div className="text-xs text-ink-mute capitalize">{song.language}</div>
               </button>
               {!readOnly && (
-                notice[song.id] ? (
+                queuedIds?.has(song.id) ? (
+                  <span className="min-h-12 px-4 inline-flex items-center text-sm text-ok" aria-label={`${song.title} is in the queue`}>✓ Added</span>
+                ) : notice[song.id] ? (
                   <span className="px-4 text-xs text-ink-mute">{notice[song.id]}</span>
                 ) : (
                   <button

@@ -14,6 +14,7 @@ import {
 } from '@/lib/remote';
 import { BellIcon } from '@/components/icons';
 import ScrollScrubber from '@/components/viewer/ScrollScrubber';
+import SortableQueue from '@/components/viewer/SortableQueue';
 import { parseSections, Section } from '@/lib/sections';
 import { hapticTick } from '@/lib/haptics';
 import { useKeyboard } from '@/lib/useKeyboard';
@@ -372,6 +373,23 @@ export default function ControllerPad({
   useEffect(() => {
     if (capabilities.songs) loadQueue();
   }, [queueVersion, loadQueue, capabilities.songs]);
+
+  // Songs already in the queue: their "+ Queue" shows "✓ Added" (kept in step
+  // by every queue reload — adds, removes, other devices, reloads).
+  const queuedIds = new Set(queue.map((q) => q.song_id));
+
+  // Drag-to-reorder: show the new order at once, then save it; the server's
+  // queue-version bump refreshes the laptop and other phones.
+  const handleReorder = async (next: QueueItem[]) => {
+    setQueue(next);
+    try {
+      await queueApi.reorder(next.map((q, i) => ({ id: q.id, position: i })));
+    } catch (err) {
+      console.error('Error reordering queue:', err);
+      showFeedback({ ok: false, text: "✗ Couldn't save the new order" });
+      loadQueue();
+    }
+  };
 
   // What Prev / Next will put live — the same rule as the laptop's queueStep:
   // the neighbours of the live song in the queue; if it isn't in the queue,
@@ -736,15 +754,31 @@ export default function ControllerPad({
                   {queue.length === 0 && !queueError ? (
                     <p className="py-6 text-center text-sm text-ink-mute">The queue is empty</p>
                   ) : (
-                    <ul className="divide-y divide-edge">
-                      {queue.map((item, i) => {
+                    <SortableQueue
+                      items={queue}
+                      disabled={disabled}
+                      onReorder={handleReorder}
+                      renderItem={(item, i, handle) => {
                         const isLive = !!liveSongId && item.song_id === liveSongId;
                         const liveKey = `song.live:q${item.id}`;
                         const removeKey = `queue.remove:${item.id}`;
                         const title = item.song?.title || item.song_id;
                         return (
-                          <li key={item.id} className="flex items-center gap-1">
-                            <span className="w-6 text-right text-sm text-ink-mute tabular-nums">{i + 1}</span>
+                          <>
+                            <button
+                              type="button"
+                              {...handle}
+                              aria-label={`Reorder ${title} (drag, or press Space then arrow keys)`}
+                              className="shrink-0 w-10 min-h-12 flex items-center justify-center text-ink-mute cursor-grab active:cursor-grabbing"
+                              style={{ touchAction: 'none' }}
+                            >
+                              <svg viewBox="0 0 20 20" className="w-5 h-5" fill="currentColor" aria-hidden>
+                                <circle cx="7" cy="5" r="1.5" /><circle cx="13" cy="5" r="1.5" />
+                                <circle cx="7" cy="10" r="1.5" /><circle cx="13" cy="10" r="1.5" />
+                                <circle cx="7" cy="15" r="1.5" /><circle cx="13" cy="15" r="1.5" />
+                              </svg>
+                            </button>
+                            <span className="w-5 text-right text-sm text-ink-mute tabular-nums">{i + 1}</span>
                             {titleButton({ id: item.song_id, title })}
                             {isLive && (
                               <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-live text-white">LIVE</span>
@@ -754,13 +788,13 @@ export default function ControllerPad({
                               Live
                             </button>
                             <button type="button" className={`${rowBtn} text-danger`} disabled={isBusy(removeKey)}
-                              onClick={() => send('queue.remove', { queue_item_id: item.id }, removeKey)}>
+                              onClick={() => send('queue.remove', { queue_item_id: item.id }, removeKey).then(loadQueue)}>
                               Remove
                             </button>
-                          </li>
+                          </>
                         );
-                      })}
-                    </ul>
+                      }}
+                    />
                   )}
                 </>
               ) : (
@@ -789,10 +823,16 @@ export default function ControllerPad({
                             onClick={() => goLive(song.id, liveKey)}>
                             Live
                           </button>
+                          {queuedIds.has(song.id) ? (
+                            <span className={`${rowBtn} inline-flex items-center text-ok`} aria-label={`${song.title} is in the queue`}>
+                              ✓ Added
+                            </span>
+                          ) : (
                           <button type="button" className={`${rowBtn} text-accent-hover`} disabled={isBusy(addKey)}
-                            onClick={() => send('queue.add', { song_id: song.id }, addKey)}>
+                            onClick={() => send('queue.add', { song_id: song.id }, addKey).then(loadQueue)}>
                             + Queue
                           </button>
+                          )}
                         </li>
                       );
                     })}
