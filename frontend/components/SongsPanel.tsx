@@ -11,6 +11,7 @@ import QueuePanel from '@/components/QueuePanel';
 import { PlusIcon, MinusIcon, MusicIcon, MonitorIcon, RefreshIcon, XIcon, PencilIcon, ChevronDownIcon, PlayIcon, ClipboardIcon, CheckIcon, BellIcon } from '@/components/icons';
 import { FormattedLyrics, LyricBlocks, toggleBoldInTextarea, useLyricSpacing, INDIC_EXTRA, stripBold } from '@/components/lyricsFormat';
 import { useScrollMemory } from '@/lib/scrollMemory';
+import { parseSections } from '@/lib/sections';
 import { copyText } from '@/lib/clipboard';
 import { useRole, isGuest } from '@/lib/role';
 import { liveSongApi, PanelResult, songPingApi, SongPing } from '@/lib/remote';
@@ -39,6 +40,8 @@ export interface SongsPanelHandle {
   /** Absolute scroll (phone scrubber). `null` only reports the position. The
    *  result message is the display's position as "NN%". */
   scrollTo(ratio: number | null): Promise<PanelResult>;
+  /** Section jump (phone remote): lyric block index from lib/sections. */
+  scrollToSection(block: number): Promise<PanelResult>;
   refreshQueue(): void;
   republishLive(): void;
 }
@@ -773,6 +776,17 @@ function SongsPanel({ onSongPingChange }: SongsPanelProps, ref: ForwardedRef<Son
     return { ok: true, message: `${Math.round(to * 100)}%` };
   };
 
+  const scrollToSection = async (block: number): Promise<PanelResult> => {
+    if (isGuest()) return VIEW_ONLY;
+    if (!liveSongIdRef.current || !liveSong) return { ok: false, message: 'Nothing live to scroll' };
+    // Checked against the live song's lyrics so a phone holding a stale song
+    // can't jump the display to a block in the wrong place.
+    const section = parseSections(liveSong.music_ministry_lyrics || liveSong.display_lyrics).find((s) => s.block === block);
+    if (!section) return { ok: false, message: 'Section not in the live song' };
+    displayChannelRef.current?.postMessage({ type: 'scroll', block });
+    return { ok: true, message: section.name };
+  };
+
   const refreshQueue = () => {
     setQueueRefresh((n) => n + 1);
   };
@@ -785,7 +799,7 @@ function SongsPanel({ onSongPingChange }: SongsPanelProps, ref: ForwardedRef<Son
   // Latest-ref delegation: the handle is created once but always calls the
   // current render's closures (fresh songs, zoomLevel, liveSong).
   const apiRef = useRef<SongsPanelHandle>(null!);
-  apiRef.current = { sendSongLive, queueStep, clearLive, queueAdd, queueRemove, zoom, scroll, scrollTo, refreshQueue, republishLive };
+  apiRef.current = { sendSongLive, queueStep, clearLive, queueAdd, queueRemove, zoom, scroll, scrollTo, scrollToSection, refreshQueue, republishLive };
   useImperativeHandle(ref, () => ({
     sendSongLive: (id) => apiRef.current.sendSongLive(id),
     queueStep: (d) => apiRef.current.queueStep(d),
@@ -795,6 +809,7 @@ function SongsPanel({ onSongPingChange }: SongsPanelProps, ref: ForwardedRef<Son
     zoom: (a) => apiRef.current.zoom(a),
     scroll: (d, a) => apiRef.current.scroll(d, a),
     scrollTo: (r) => apiRef.current.scrollTo(r),
+    scrollToSection: (b) => apiRef.current.scrollToSection(b),
     refreshQueue: () => apiRef.current.refreshQueue(),
     republishLive: () => apiRef.current.republishLive(),
   }), []);

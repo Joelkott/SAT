@@ -190,6 +190,7 @@ export function useRemoteControl(opts: UseRemoteControlOptions): RemoteControl {
         if (!songs) return { ok: false, message: 'Not ready' };
         // Scrubber: absolute `to` (0–1), or `query` to read the position.
         if (args.query === true) return songs.scrollTo(null);
+        if (Number.isInteger(args.block) && (args.block as number) >= 0) return songs.scrollToSection(args.block as number);
         if (typeof args.to === 'number' && Number.isFinite(args.to)) return songs.scrollTo(args.to);
         return songs.scroll(args.dir === -1 ? -1 : 1, args.amount === 'page' ? 'page' : 'step');
       case 'display.zoom':

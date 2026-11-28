@@ -95,12 +95,14 @@ export function LyricBlocks({
   lineHeight: number;
   paragraphSpacing: number;
 }) {
+  // Same split as lib/sections.splitBlocks: data-block is the section-jump target.
   const blocks = (text || '').split(/\n{2,}/);
   return (
     <>
       {blocks.map((block, i) => (
         <div
           key={i}
+          data-block={i}
           style={{
             lineHeight,
             marginTop: i === 0 ? 0 : `${paragraphSpacing}em`,

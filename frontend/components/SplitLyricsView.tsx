@@ -21,7 +21,12 @@ export interface ScrollCommand {
   dir?: 1 | -1;
   amount?: 'step' | 'page';
   to?: number;
+  /** Section jump: lyric block index (lib/sections) to bring near the top. */
+  block?: number;
 }
+
+/** Lines of the previous section left visible above a jumped-to section. */
+const SECTION_CONTEXT_LINES = 2;
 
 interface Pane {
   id: string;
@@ -55,6 +60,8 @@ export default function SplitLyricsView({ lyrics, zoomLevel, language, textAlign
   const [panes, setPanes] = useState<Pane[]>(() => loadLayout(songId));
   const [draggingIndex, setDraggingIndex] = useState<number | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  // Blank space after pane 0's lyrics, grown only by section jumps (see below).
+  const tailRef = useRef<HTMLDivElement>(null);
   const songKeyRef = useRef<string | undefined>(songId);
 
   // Per-song scroll memory: each song reopens on the section it was left on
@@ -67,6 +74,29 @@ export default function SplitLyricsView({ lyrics, zoomLevel, language, textAlign
   useEffect(() => {
     if (!scrollCommand || scrollCommand.seq === lastScrollSeq.current) return;
     lastScrollSeq.current = scrollCommand.seq;
+    if (typeof scrollCommand.block === 'number') {
+      // Section jump: put the section SECTION_CONTEXT_LINES lines below the top
+      // of the pane (not flush), so the audience keeps a little context.
+      const pane = containerRef.current?.querySelector<HTMLElement>('[data-pane-index="0"]');
+      const blk = pane?.querySelector<HTMLElement>(`[data-block="${scrollCommand.block}"]`);
+      if (!pane || !blk) return;
+      const cs = getComputedStyle(blk);
+      const lh = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.6 || 0;
+      const offset = pane.scrollTop + blk.getBoundingClientRect().top - pane.getBoundingClientRect().top;
+      const want = Math.max(0, offset - SECTION_CONTEXT_LINES * lh);
+      // The last sections can't reach the top when the lyrics run out: grow a
+      // blank tail just enough that they can (like ProPresenter's empty end).
+      const tail = tailRef.current;
+      let max = pane.scrollHeight - pane.clientHeight;
+      if (tail && want > max) {
+        tail.style.height = `${Math.ceil((parseFloat(tail.style.height) || 0) + want - max)}px`;
+        max = pane.scrollHeight - pane.clientHeight;
+      }
+      if (max > 0) scrollMemory.scrollPaneTo(0, want / max);
+      return;
+    }
+    // Free scrolling maps 0–100% onto the lyrics alone, so drop any jump tail.
+    if (tailRef.current) tailRef.current.style.height = '0px';
     if (typeof scrollCommand.to === 'number') {
       scrollMemory.scrollPaneTo(0, scrollCommand.to);
       return;
@@ -85,6 +115,7 @@ export default function SplitLyricsView({ lyrics, zoomLevel, language, textAlign
   useIsomorphicLayoutEffect(() => {
     if (songKeyRef.current === songId) return;
     songKeyRef.current = songId;
+    if (tailRef.current) tailRef.current.style.height = '0px';
     setPanes(loadLayout(songId));
   }, [songId]);
 
@@ -305,6 +336,7 @@ export default function SplitLyricsView({ lyrics, zoomLevel, language, textAlign
             <div className="p-4 sm:p-6 md:p-8 lg:p-12">
               {renderLyrics()}
             </div>
+            {index === 0 && <div ref={tailRef} aria-hidden style={{ height: 0 }} />}
             
             {/* Individual pane remove button (shows on hover, only if more than 1 pane) */}
             {panes.length > 1 && (

@@ -227,6 +227,8 @@ export default function Display() {
         const amount: 'step' | 'page' = data.amount === 'page' ? 'page' : 'step';
         const dir: 1 | -1 = data.dir;
         setScrollCmd((s) => ({ seq: s.seq + 1, dir, amount }));
+      } else if (data?.type === 'scroll' && Number.isInteger(data.block) && data.block >= 0) {
+        setScrollCmd((s) => ({ seq: s.seq + 1, block: data.block }));
       } else if (data?.type === 'scroll' && typeof data.to === 'number' && Number.isFinite(data.to)) {
         const to = Math.min(1, Math.max(0, data.to));
         setScrollCmd((s) => ({ seq: s.seq + 1, to }));

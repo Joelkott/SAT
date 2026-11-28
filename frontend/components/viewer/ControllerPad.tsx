@@ -13,6 +13,8 @@ import {
 } from '@/lib/remote';
 import { BellIcon } from '@/components/icons';
 import ScrollScrubber from '@/components/viewer/ScrollScrubber';
+import { parseSections, Section } from '@/lib/sections';
+import { hapticTick } from '@/lib/haptics';
 
 interface ControllerPadProps {
   token: string;
@@ -36,9 +38,22 @@ const MAX_RESULTS = 20;
 const STEP_SEND_KEY = 'sat-remote-step-send';
 const TAB_KEY = 'sat-remote-tab';
 const SCROLL_MAX_IN_FLIGHT = 3;
+const SCROLL_MODE_KEY = 'sat-remote-scroll-mode';
+type ScrollMode = 'scroll' | 'sections';
+
+// Colour-codes section buttons by kind, like ProPresenter groups.
+function sectionTone(short: string): string {
+  if (short.startsWith('Pre')) return 'border-l-sky-400';
+  if (short.startsWith('Ch')) return 'border-l-amber-400';
+  if (short.startsWith('Br')) return 'border-l-violet-400';
+  if (/^V\d*$/.test(short)) return 'border-l-edge-strong';
+  return 'border-l-emerald-400';
+}
 
 const btnSmallGrid =
   'min-h-12 rounded-xl border border-edge bg-surface-raised text-ink text-sm font-semibold cursor-pointer active:bg-surface-hover disabled:opacity-40 disabled:cursor-default';
+const btnZoom =
+  'min-h-16 rounded-2xl border border-edge bg-surface-raised text-ink text-lg font-semibold cursor-pointer active:bg-surface-hover disabled:opacity-40 disabled:cursor-default';
 const btnPrimary =
   'flex-1 min-h-16 rounded-2xl border border-edge-strong bg-surface-raised text-ink text-xl font-bold cursor-pointer active:bg-surface-hover disabled:opacity-40 disabled:cursor-default';
 const btnDanger =
@@ -187,29 +202,66 @@ export default function ControllerPad({
   }, [token, onUnpaired, scrubFailed]);
 
   const handleScrub = useCallback((ratio: number) => {
+    setActiveBlock(null);
     const to = Math.round(ratio * 100) / 100; // 1% steps: plenty for lyrics, fewer duplicates
     setScrubPos(to);
     scrubTarget.current = to;
     pumpScrub();
   }, [pumpScrub]);
 
-  // New live song: ask the laptop where the display already is (it reopens
-  // each song where it was left), so the thumb starts in the right place.
+  // Ask the laptop where the display is (it reopens each song where it was
+  // left, and a section jump lands somewhere only the display knows).
+  const queryPos = useCallback(async () => {
+    try {
+      const r = await remoteApi.submit(token, { id: newCommandId(), type: 'display.scroll', args: { query: true } });
+      if (scrubInFlight.current || r.status !== 'done') return;
+      const m = /(\d+)%/.exec(r.message || '');
+      if (m) setScrubPos(Math.min(100, Number(m[1])) / 100);
+    } catch {}
+  }, [token]);
+
+  // ===== Scroll mode: free scrubber, or ProPresenter-style section jump =====
+  const [scrollMode, setScrollMode] = useState<ScrollMode>('sections');
+  useEffect(() => {
+    try {
+      const m = localStorage.getItem(SCROLL_MODE_KEY);
+      if (m === 'scroll' || m === 'sections') setScrollMode(m);
+    } catch {}
+  }, []);
+  const chooseScrollMode = (m: ScrollMode) => {
+    setScrollMode(m);
+    try { localStorage.setItem(SCROLL_MODE_KEY, m); } catch {}
+  };
+  const [sections, setSections] = useState<Section[] | null>(null); // null = loading
+  const [activeBlock, setActiveBlock] = useState<number | null>(null);
+  const posTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (posTimer.current) clearTimeout(posTimer.current); }, []);
+
+  // New live song: reset, read its sections, and sync the scrubber thumb.
   useEffect(() => {
     setScrubPos(null);
+    setActiveBlock(null);
+    setSections(null);
     scrubTarget.current = null;
     scrubSent.current = null;
     if (!liveSongId || disabled || !capabilities.display) return;
     let cancelled = false;
-    remoteApi.submit(token, { id: newCommandId(), type: 'display.scroll', args: { query: true } })
-      .then((r) => {
-        if (cancelled || scrubTarget.current !== null || r.status !== 'done') return;
-        const m = /(\d+)%/.exec(r.message || '');
-        if (m) setScrubPos(Math.min(100, Number(m[1])) / 100);
-      })
-      .catch(() => {});
+    songsApi.getById(liveSongId)
+      .then((song) => { if (!cancelled) setSections(parseSections(song.music_ministry_lyrics || song.display_lyrics)); })
+      .catch(() => { if (!cancelled) setSections([]); });
+    queryPos();
     return () => { cancelled = true; };
-  }, [liveSongId, disabled, capabilities.display, token]);
+  }, [liveSongId, disabled, capabilities.display, queryPos]);
+
+  const jumpToSection = async (sec: Section) => {
+    hapticTick('medium');
+    setActiveBlock(sec.block);
+    setScrubPos(null);
+    await send('display.scroll', { block: sec.block }, 'section');
+    // The display glides there; read back where it landed for the scrubber.
+    if (posTimer.current) clearTimeout(posTimer.current);
+    posTimer.current = setTimeout(queryPos, 900);
+  };
 
   // Notify the other accounts about a song (not a remote command — it goes
   // to every other control window as a banner).
@@ -323,35 +375,102 @@ export default function ControllerPad({
             </div>
           )}
 
-          {/* Display controls: a tall scrubber on the side moves the display
-              to any point in the song; zoom sits beside it. */}
+          {/* Display controls. Two modes: Sections (ProPresenter-style jump to
+              V1 / Ch / Br…) and Scroll (a big free scrubber). Zoom in both. */}
           {capabilities.display && (
-            <div className="flex gap-3 items-stretch">
-              <div className="flex-1 min-w-0 flex flex-col gap-2">
-                <p className="text-sm text-ink-mute px-1">
-                  {liveSongId
-                    ? 'Drag the bar to scroll the screen — top is the start of the song, bottom the end.'
-                    : 'Send a song live to scroll it from here.'}
+            <div className="space-y-3">
+              <div className="flex gap-1 p-1 rounded-xl bg-surface-sunken border border-edge" role="group" aria-label="Scroll mode">
+                <button type="button" className={tabBtn(scrollMode === 'sections')} onClick={() => chooseScrollMode('sections')} aria-pressed={scrollMode === 'sections'}>
+                  Sections
+                </button>
+                <button type="button" className={tabBtn(scrollMode === 'scroll')} onClick={() => chooseScrollMode('scroll')} aria-pressed={scrollMode === 'scroll'}>
+                  Scroll
+                </button>
+              </div>
+
+              {!liveSongId ? (
+                <p className="px-3 py-8 text-center text-sm text-ink-mute rounded-2xl border border-dashed border-edge">
+                  Send a song live to control it from here.
                 </p>
-                <div className="mt-auto grid grid-cols-1 gap-2">
+              ) : scrollMode === 'sections' ? (
+                sections === null ? (
+                  <p className="px-3 py-8 text-center text-sm text-ink-mute">Loading sections…</p>
+                ) : sections.length === 0 ? (
+                  <div className="px-3 py-6 text-center text-sm text-ink-mute rounded-2xl border border-dashed border-edge">
+                    This song has no section labels (1. / Ch: / Br:).
+                    <button type="button" onClick={() => chooseScrollMode('scroll')}
+                      className="block mx-auto mt-3 min-h-11 px-4 rounded-xl border border-edge bg-surface-raised text-ink font-semibold cursor-pointer">
+                      Use Scroll instead
+                    </button>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-3 gap-2">
+                    {sections.map((sec, i) => {
+                      const active = activeBlock === sec.block;
+                      return (
+                        <button
+                          key={`${sec.block}-${i}`}
+                          type="button"
+                          disabled={disabled || isBusy('section', SCROLL_MAX_IN_FLIGHT)}
+                          onClick={() => jumpToSection(sec)}
+                          aria-label={`Jump to ${sec.name}${sec.preview ? ': ' + sec.preview : ''}`}
+                          aria-pressed={active}
+                          className={`min-h-20 px-2 py-2 rounded-2xl border border-l-4 text-left cursor-pointer transition-colors duration-150 disabled:opacity-40 disabled:cursor-default
+                            ${sectionTone(sec.short)}
+                            ${active ? 'bg-accent-deep text-on-accent border-accent' : 'bg-surface-raised text-ink border-edge active:bg-surface-hover'}`}
+                        >
+                          <span className="block text-2xl font-bold leading-tight">{sec.short}</span>
+                          <span className={`block text-[11px] leading-snug mt-0.5 line-clamp-2 ${active ? 'text-on-accent/80' : 'text-ink-mute'}`}>
+                            {sec.preview || sec.name}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )
+              ) : (
+                <div className="flex gap-3 items-stretch h-[58dvh] min-h-[22rem] max-h-[40rem]">
+                  <div className="flex-1 min-w-0 flex flex-col">
+                    <div className="px-1">
+                      <div className="text-6xl font-bold tabular-nums leading-none">
+                        {scrubPos === null ? '–' : `${Math.round(scrubPos * 100)}%`}
+                      </div>
+                      <div className="text-sm text-ink-mute mt-2">
+                        Drag the bar — top is the start of the song, bottom the end.
+                      </div>
+                    </div>
+                    <div className="mt-auto grid grid-cols-1 gap-2">
+                      <button type="button" className={btnZoom} disabled={isBusy('zoom', SCROLL_MAX_IN_FLIGHT)}
+                        onClick={() => send('display.zoom', { delta: 0.1 }, 'zoom')} aria-label="Zoom in">
+                        Zoom +
+                      </button>
+                      <button type="button" className={btnZoom} disabled={isBusy('zoom', SCROLL_MAX_IN_FLIGHT)}
+                        onClick={() => send('display.zoom', { delta: -0.1 }, 'zoom')} aria-label="Zoom out">
+                        Zoom −
+                      </button>
+                    </div>
+                  </div>
+                  <ScrollScrubber
+                    value={scrubPos}
+                    disabled={disabled}
+                    onScrub={handleScrub}
+                    className="w-32 h-full shrink-0"
+                  />
+                </div>
+              )}
+
+              {liveSongId && scrollMode === 'sections' && (
+                <div className="grid grid-cols-2 gap-2">
                   <button type="button" className={btnSmallGrid} disabled={isBusy('zoom', SCROLL_MAX_IN_FLIGHT)}
-                    onClick={() => send('display.zoom', { delta: 0.1 }, 'zoom')}
-                    aria-label="Zoom in">
-                    Zoom +
-                  </button>
-                  <button type="button" className={btnSmallGrid} disabled={isBusy('zoom', SCROLL_MAX_IN_FLIGHT)}
-                    onClick={() => send('display.zoom', { delta: -0.1 }, 'zoom')}
-                    aria-label="Zoom out">
+                    onClick={() => send('display.zoom', { delta: -0.1 }, 'zoom')} aria-label="Zoom out">
                     Zoom −
                   </button>
+                  <button type="button" className={btnSmallGrid} disabled={isBusy('zoom', SCROLL_MAX_IN_FLIGHT)}
+                    onClick={() => send('display.zoom', { delta: 0.1 }, 'zoom')} aria-label="Zoom in">
+                    Zoom +
+                  </button>
                 </div>
-              </div>
-              <ScrollScrubber
-                value={scrubPos}
-                disabled={disabled || !liveSongId}
-                onScrub={handleScrub}
-                className="w-20 h-72 shrink-0"
-              />
+              )}
             </div>
           )}
 
