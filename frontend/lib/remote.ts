@@ -50,13 +50,25 @@ function randomId(prefix: string, bytes = 16): string {
   return `${prefix}${hex}`;
 }
 
-// sessionStorage: survives a reload of the same tab, but a new tab gets its own.
+// Control window identity. Phones pair to a control id, so it must outlive
+// reloads, back/forward navigation and closing + reopening the page — or every
+// paired phone is orphaned ("control window offline" forever).
+//  - sessionStorage: this tab's id + lease (survive reload / back-forward).
+//  - localStorage:   the browser's "home" id, reclaimed by a new tab once the
+//                    old one is gone, so reopening the page keeps its phones.
 const CONTROL_ID_KEY = 'sat-control-id';
+const HOME_CONTROL_ID_KEY = 'sat-control-home';
+const LEASE_KEY = 'sat-control-lease';
+const ID_RE = /^[A-Za-z0-9_-]{16,64}$/;
 
+/** A fresh id (and lease) for this tab only — e.g. a duplicated tab. */
 export function resetControlId(): string {
   const id = randomId('ctl_');
   if (typeof window !== 'undefined') {
-    try { sessionStorage.setItem(CONTROL_ID_KEY, id); } catch {}
+    try {
+      sessionStorage.setItem(CONTROL_ID_KEY, id);
+      sessionStorage.setItem(LEASE_KEY, randomId('lease_'));
+    } catch {}
   }
   return id;
 }
@@ -64,11 +76,59 @@ export function resetControlId(): string {
 export function getControlId(): string {
   if (typeof window !== 'undefined') {
     try {
-      const existing = sessionStorage.getItem(CONTROL_ID_KEY);
-      if (existing && /^[A-Za-z0-9_-]{16,64}$/.test(existing)) return existing;
+      const mine = sessionStorage.getItem(CONTROL_ID_KEY);
+      if (mine && ID_RE.test(mine)) return mine;
+      let home = localStorage.getItem(HOME_CONTROL_ID_KEY);
+      if (!home || !ID_RE.test(home)) {
+        home = randomId('ctl_');
+        localStorage.setItem(HOME_CONTROL_ID_KEY, home);
+      }
+      sessionStorage.setItem(CONTROL_ID_KEY, home);
+      return home;
     } catch {}
   }
-  return resetControlId();
+  return randomId('ctl_');
+}
+
+/** True when this tab is using the browser's long-lived control id. */
+export function isHomeControlId(id: string): boolean {
+  try { return typeof window !== 'undefined' && localStorage.getItem(HOME_CONTROL_ID_KEY) === id; } catch { return false; }
+}
+
+/** This tab's lease: kept across reloads so a reload isn't a "second window". */
+export function getLease(): string {
+  if (typeof window !== 'undefined') {
+    try {
+      const l = sessionStorage.getItem(LEASE_KEY);
+      if (l && ID_RE.test(l)) return l;
+      const n = randomId('lease_');
+      sessionStorage.setItem(LEASE_KEY, n);
+      return n;
+    } catch {}
+  }
+  return randomId('lease_');
+}
+
+/** "Duplicate tab" copies sessionStorage, so two live tabs could share an id
+ *  and lease. Ask the other tabs; if one already holds `id`, the caller must
+ *  take a fresh one. Resolves within ~200ms. */
+export function controlIdHeldElsewhere(id: string): Promise<boolean> {
+  if (typeof BroadcastChannel === 'undefined') return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const ch = new BroadcastChannel('sat-control-ids');
+    const done = (v: boolean) => { clearTimeout(t); ch.close(); resolve(v); };
+    ch.onmessage = (e) => { if (e.data?.held === id) done(true); };
+    const t = setTimeout(() => done(false), 200);
+    ch.postMessage({ who: id });
+  });
+}
+
+/** Answer other tabs' controlIdHeldElsewhere() for the id this tab holds. */
+export function announceControlId(getId: () => string): () => void {
+  if (typeof BroadcastChannel === 'undefined') return () => {};
+  const ch = new BroadcastChannel('sat-control-ids');
+  ch.onmessage = (e) => { if (e.data?.who && e.data.who === getId()) ch.postMessage({ held: e.data.who }); };
+  return () => ch.close();
 }
 
 export function newLease(): string {

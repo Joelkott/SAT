@@ -9,7 +9,10 @@ import {
   remoteApi,
   getControlId,
   resetControlId,
-  newLease,
+  getLease,
+  isHomeControlId,
+  controlIdHeldElsewhere,
+  announceControlId,
   httpStatus,
   RemoteCodeInfo,
   RemotePair,
@@ -127,7 +130,7 @@ export function useRemoteControl(opts: UseRemoteControlOptions): RemoteControl {
 
   const ensureIds = useCallback(() => {
     if (!controlIdRef.current) controlIdRef.current = getControlId();
-    if (!leaseRef.current) leaseRef.current = newLease();
+    if (!leaseRef.current) leaseRef.current = getLease();
   }, []);
 
   const showToast = useCallback((cmd: RemoteCommand, res: PanelResult) => {
@@ -209,7 +212,9 @@ export function useRemoteControl(opts: UseRemoteControlOptions): RemoteControl {
     if (!enabled || isGuest()) return;
     const ac = new AbortController();
     controlIdRef.current = getControlId();
-    leaseRef.current = newLease(); // per page load, in memory only
+    leaseRef.current = getLease(); // per tab, survives reloads (see lib/remote)
+    // Answer duplicated tabs asking whether this id is taken.
+    const stopAnnouncing = announceControlId(() => controlIdRef.current);
 
     const executedList = loadExecuted();
     const executed = new Set(executedList);
@@ -222,7 +227,16 @@ export function useRemoteControl(opts: UseRemoteControlOptions): RemoteControl {
     };
 
     const run = async () => {
+      // A duplicated tab carries this tab's id + lease: become independent.
+      if (await controlIdHeldElsewhere(controlIdRef.current)) {
+        controlIdRef.current = resetControlId();
+        leaseRef.current = getLease();
+      }
+      if (ac.signal.aborted) return;
       let fails = 0;
+      // A just-closed/reloaded page can hold the home id's lease for ~10s;
+      // keep retrying it (so its phones stay paired) before giving up.
+      let conflictSince = 0;
       let lastQueueVersion = -1;
       let republished = false;
       // The first poll returns at once so the Pair phone control appears
@@ -234,6 +248,7 @@ export function useRemoteControl(opts: UseRemoteControlOptions): RemoteControl {
           first = false;
           if (ac.signal.aborted) break;
           fails = 0;
+          conflictSince = 0;
           setState((s) => ({
             ...s,
             available: true,
@@ -271,8 +286,20 @@ export function useRemoteControl(opts: UseRemoteControlOptions): RemoteControl {
           if (ac.signal.aborted) break;
           const st = httpStatus(err);
           if (st === 409) {
-            // Duplicated tab: same control id, different lease. Become independent.
+            // Another lease holds this id. For the browser's home id that is
+            // usually the page we replaced (reload / reopen) and it frees up
+            // within ~10s, so wait for it — taking a new id would orphan every
+            // paired phone. Otherwise (or if it never frees) become independent.
+            const now = Date.now();
+            if (!conflictSince) conflictSince = now;
+            if (isHomeControlId(controlIdRef.current) && now - conflictSince < 20000) {
+              setState((s) => ({ ...s, online: false }));
+              await sleep(2000, ac.signal);
+              continue;
+            }
+            conflictSince = 0;
             controlIdRef.current = resetControlId();
+            leaseRef.current = getLease();
             setState((s) => ({ ...s, pairs: [], code: null }));
             continue;
           }
@@ -292,7 +319,7 @@ export function useRemoteControl(opts: UseRemoteControlOptions): RemoteControl {
       }
     };
     run();
-    return () => ac.abort();
+    return () => { ac.abort(); stopAnnouncing(); };
   }, [enabled, runCommand, showToast, songsRef]);
 
   const requestCode = useCallback(async (rotate = false) => {
