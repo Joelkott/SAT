@@ -33,6 +33,8 @@ export default function ControllerMode({ settingsButton }: { settingsButton: Rea
   const [notice, setNotice] = useState('');
   const [live, setLive] = useState<LiveSongState | null>(null);
   const [showPairInfo, setShowPairInfo] = useState(false);
+  // This phone can't reach the server (as opposed to the laptop being offline).
+  const [connLost, setConnLost] = useState(false);
   // Songs | Bible lives in the top bar; remembered per phone.
   const [tab, setTab] = useState<RemoteTab>('songs');
   useEffect(() => {
@@ -70,12 +72,20 @@ export default function ControllerMode({ settingsButton }: { settingsButton: Rea
     if (!token || guest) return;
     let alive = true;
     let ac = new AbortController();
+    // Debounce both kinds of trouble so a single blip (phone waking, Wi-Fi
+    // handover, server restart) doesn't flash a banner and disable controls.
+    let fails = 0;
+    let offlineReports = 0;
     const loop = async () => {
       while (alive) {
         try {
           const st = await remoteApi.status(token, ac.signal);
           if (!alive) break;
-          setStatus(st);
+          fails = 0;
+          setConnLost(false);
+          offlineReports = st.control_online ? 0 : offlineReports + 1;
+          // Only call the laptop offline after two reports in a row (~5-10s).
+          setStatus({ ...st, control_online: st.control_online || offlineReports < 2 });
           if (!st.paired) {
             alive = false;
             clearPairToken();
@@ -94,9 +104,9 @@ export default function ControllerMode({ settingsButton }: { settingsButton: Rea
             setNotice('This phone was unpaired.');
             break;
           }
-          if (!ac.signal.aborted) {
-            setStatus((s) => (s ? { ...s, control_online: false } : s));
-          }
+          // The phone couldn't reach the server: that's this phone's connection,
+          // not the laptop — say so (after two failures in a row).
+          if (!ac.signal.aborted && ++fails >= 2) setConnLost(true);
         }
         if (ac.signal.aborted) { ac = new AbortController(); continue; }
         await sleep(STATUS_INTERVAL_MS, ac.signal);
@@ -214,11 +224,15 @@ export default function ControllerMode({ settingsButton }: { settingsButton: Rea
   return (
     <div>
       {header(chip, tabs)}
-      {status && !online && (
+      {connLost ? (
         <div className="bg-warn/15 text-warn text-xs px-4 py-1 text-center" role="status">
-          Control window offline — commands are paused
+          No connection from this phone — retrying…
         </div>
-      )}
+      ) : status && !online ? (
+        <div className="bg-warn/15 text-warn text-xs px-4 py-1 text-center" role="status">
+          Laptop control page offline — commands are paused. Is it open on the laptop?
+        </div>
+      ) : null}
       <div className="p-3 max-w-xl mx-auto">
       <ControllerPad
         token={token}

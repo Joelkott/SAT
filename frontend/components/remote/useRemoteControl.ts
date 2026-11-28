@@ -233,6 +233,21 @@ export function useRemoteControl(opts: UseRemoteControlOptions): RemoteControl {
       saveExecuted(executedList);
     };
 
+    // Retry waits end early when the page comes back into view (laptop woken,
+    // window un-minimised): background tabs get their timers slowed, and
+    // phones show "offline" for as long as this window isn't polling.
+    let wake: (() => void) | null = null;
+    const sleepOrWake = (ms: number) => new Promise<void>((resolve) => {
+      const t = setTimeout(done, ms);
+      function done() { clearTimeout(t); wake = null; ac.signal.removeEventListener('abort', done); resolve(); }
+      wake = done;
+      ac.signal.addEventListener('abort', done, { once: true });
+    });
+    const onVisible = () => { if (document.visibilityState === 'visible') wake?.(); };
+    const onOnline = () => wake?.();
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('online', onOnline);
+
     const run = async () => {
       // A duplicated tab carries this tab's id + lease: become independent.
       if (await controlIdHeldElsewhere(controlIdRef.current)) {
@@ -322,12 +337,17 @@ export function useRemoteControl(opts: UseRemoteControlOptions): RemoteControl {
             break;
           }
           setState((s) => ({ ...s, online: false }));
-          await sleep(BACKOFF[Math.min(fails++, BACKOFF.length - 1)], ac.signal);
+          await sleepOrWake(BACKOFF[Math.min(fails++, BACKOFF.length - 1)]);
         }
       }
     };
     run();
-    return () => { ac.abort(); stopAnnouncing(); };
+    return () => {
+      ac.abort();
+      stopAnnouncing();
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('online', onOnline);
+    };
   }, [enabled, runCommand, showToast, songsRef]);
 
   const requestCode = useCallback(async (rotate = false) => {
