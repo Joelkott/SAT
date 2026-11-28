@@ -1,0 +1,87 @@
+# UAT (beta) stack — runs alongside production on the same VPS.
+#
+# Fully isolated from prod: own compose project, own containers, own Postgres
+# volume, own ports. Deployed from the `uat` branch by .github/workflows/deploy-uat.yml
+# into a separate clone (e.g. /root/opt/apps/SAT-uat) with its own .env.uat.
+#
+#   docker compose -p sat-uat -f docker-compose.uat.yml --env-file .env.uat up -d --build
+#
+# Ports (host networking, like prod):  backend 127.0.0.1:8090, postgres 127.0.0.1:5433
+# Prod uses 8080 / 5432 — never reuse those here.
+
+name: sat-uat
+
+services:
+  postgres:
+    image: postgres:14-alpine
+    container_name: sat-uat-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: teleprompter_user
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: teleprompter
+    volumes:
+      - uat_postgres_data:/var/lib/postgresql/data
+      - ./backend/migrations:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "127.0.0.1:${UAT_DB_PORT:-5433}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U teleprompter_user -d teleprompter"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    # Caps keep UAT from starving production on the shared VPS.
+    # Tune from `docker stats` — see docs/UAT.md.
+    deploy:
+      resources:
+        limits:
+          cpus: "${UAT_DB_CPUS:-0.5}"
+          memory: ${UAT_DB_MEM:-128m}
+    command: ["postgres", "-c", "shared_buffers=32MB", "-c", "max_connections=30"]
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.prod
+    image: sat-uat-backend
+    container_name: sat-uat-backend
+    restart: unless-stopped
+    network_mode: "host"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      APP_ENV: uat
+      DATABASE_URL: postgresql://teleprompter_user:${POSTGRES_PASSWORD}@localhost:${UAT_DB_PORT:-5433}/teleprompter?sslmode=disable
+      DISABLE_TYPESENSE: "true"
+      SKIP_TYPESENSE: "true"
+      PORT: "${UAT_PORT:-8090}"
+      BACKUP_DIR: /app/backups
+      # Off by default so beta testing can never push slides to the live
+      # ProPresenter during a service. Opt in via .env.uat if needed.
+      PROPRESENTER_ENABLED: ${PROPRESENTER_ENABLED:-false}
+      PROPRESENTER_HOST: ${PROPRESENTER_HOST:-}
+      PROPRESENTER_PORT: ${PROPRESENTER_PORT:-}
+      PROPRESENTER_PLAYLIST: ${PROPRESENTER_PLAYLIST:-}
+      API_BIBLE_KEY: ${API_BIBLE_KEY:-}
+      ESV_API_KEY: ${ESV_API_KEY:-}
+      API_BIBLE_BASE_URL: ${API_BIBLE_BASE_URL:-https://rest.api.bible/v1}
+      AUTH_SECRET: ${AUTH_SECRET:-}
+      AUTH_ADMIN_PASSWORD: ${AUTH_ADMIN_PASSWORD:-}
+      AUTH_MEDIA_PASSWORD: ${AUTH_MEDIA_PASSWORD:-}
+      AUTH_WORSHIP_PASSWORD: ${AUTH_WORSHIP_PASSWORD:-}
+      AUTH_GUEST_PASSWORD: ${AUTH_GUEST_PASSWORD:-}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
+      VERSE_DETECT_SSE_URL: ${VERSE_DETECT_SSE_URL:-}
+      TYPESAFE_API_KEY: ${TYPESAFE_API_KEY:-}
+    deploy:
+      resources:
+        limits:
+          cpus: "${UAT_BACKEND_CPUS:-0.5}"
+          memory: ${UAT_BACKEND_MEM:-192m}
+    volumes:
+      - uat_backups_data:/app/backups
+
+volumes:
+  uat_postgres_data:
+  uat_backups_data:

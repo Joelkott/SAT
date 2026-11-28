@@ -62,3 +62,6 @@ frontend/.next/
 
 # GSD planning artifacts — local only (removed from public repo 2026-08-15)
 .planning/
+
+# UAT server env (lives only on the VPS)
+.env.uat

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Inter } from "next/font/google";
 import "./globals.css";
+import EnvBadge from "@/components/EnvBadge";
 
 // Self-hosted at build time (no request to Google from the browser). Used in
 // --font-ui as the guaranteed Latin font before the generic fallback.
@@ -26,6 +27,7 @@ export default function RootLayout({
       </head>
       <body className="antialiased">
         {children}
+        <EnvBadge />
       </body>
     </html>
   );

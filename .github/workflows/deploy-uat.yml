@@ -1,0 +1,51 @@
+name: Deploy to UAT
+
+on:
+  push:
+    branches: [uat]
+  workflow_dispatch: {}
+
+concurrency:
+  # Shared with prod so two builds never run at once on the small VPS.
+  # Must stay false: true here would cancel an in-flight prod deploy.
+  group: vps-deploy
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    uses: ./.github/workflows/verify.yml
+
+  deploy:
+    needs: verify
+    runs-on: ubuntu-latest
+    environment: uat
+    steps:
+      - name: Deploy over SSH
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.DEPLOY_HOST }}
+          username: ${{ secrets.DEPLOY_USER }}
+          key: ${{ secrets.DEPLOY_SSH_KEY }}
+          port: ${{ secrets.DEPLOY_PORT || 22 }}
+          command_timeout: 20m
+          script: |
+            set -euo pipefail
+            cd "${{ secrets.UAT_DEPLOY_PATH }}"
+            # .env.uat is untracked, so reset --hard leaves it alone.
+            git fetch origin uat
+            git reset --hard origin/uat
+            docker compose -p sat-uat -f docker-compose.uat.yml --env-file .env.uat up -d --build
+            docker image prune -f
+            # 25 GB disk shared by several apps: drop build cache older than a week.
+            docker builder prune -f --filter until=168h
+            UAT_PORT=$(grep -E '^UAT_PORT=' .env.uat | cut -d= -f2 || true)
+            UAT_PORT=${UAT_PORT:-8090}
+            for i in $(seq 1 30); do
+              if curl -sf "http://localhost:${UAT_PORT}/api/health" >/dev/null 2>&1; then
+                echo "UAT backend healthy on :${UAT_PORT}"; exit 0
+              fi
+              sleep 5
+            done
+            echo "UAT backend failed to become healthy" >&2
+            docker logs --tail 50 sat-uat-backend >&2
+            exit 1
