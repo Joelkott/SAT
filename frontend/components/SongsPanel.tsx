@@ -746,10 +746,25 @@ function SongsPanel({ onSongPingChange }: SongsPanelProps, ref: ForwardedRef<Son
     return { ok: true, message: `Zoom ${Math.round(next * 100)}%` };
   };
 
+  // The song the phone remote is steering. After this page is reloaded
+  // liveSong is empty while the /display window still shows (and restored)
+  // its song from lyrics-display-current — so fall back to that, or every
+  // remote scroll fails with "Nothing live" until a song is re-sent.
+  const remoteLiveSong = (): Pick<Song, 'id' | 'display_lyrics' | 'music_ministry_lyrics'> | null => {
+    if (liveSong) return liveSong;
+    if (liveSongIdRef.current) return null; // mid-send: wait for state
+    try {
+      const saved = JSON.parse(localStorage.getItem('lyrics-display-current') || 'null');
+      return saved && typeof saved.id === 'string' ? saved : null;
+    } catch {
+      return null;
+    }
+  };
+
   // Consumed by the /display window only; the control window never listens.
   const scroll = async (dir: 1 | -1, amount: 'step' | 'page'): Promise<PanelResult> => {
     if (isGuest()) return VIEW_ONLY;
-    if (!liveSongIdRef.current) return { ok: false, message: 'Nothing live to scroll' };
+    if (!remoteLiveSong()) return { ok: false, message: 'Nothing live to scroll' };
     displayChannelRef.current?.postMessage({ type: 'scroll', dir, amount });
     return { ok: true };
   };
@@ -768,7 +783,7 @@ function SongsPanel({ onSongPingChange }: SongsPanelProps, ref: ForwardedRef<Son
 
   const scrollTo = async (ratio: number | null): Promise<PanelResult> => {
     if (isGuest()) return VIEW_ONLY;
-    const songId = liveSongIdRef.current;
+    const songId = remoteLiveSong()?.id;
     if (!songId) return { ok: false, message: 'Nothing live to scroll' };
     if (ratio === null) return { ok: true, message: `${Math.round(displayPosition(songId) * 100)}%` };
     const to = Math.min(1, Math.max(0, ratio));
@@ -778,10 +793,11 @@ function SongsPanel({ onSongPingChange }: SongsPanelProps, ref: ForwardedRef<Son
 
   const scrollToSection = async (block: number): Promise<PanelResult> => {
     if (isGuest()) return VIEW_ONLY;
-    if (!liveSongIdRef.current || !liveSong) return { ok: false, message: 'Nothing live to scroll' };
+    const live = remoteLiveSong();
+    if (!live) return { ok: false, message: 'Nothing live to scroll' };
     // Checked against the live song's lyrics so a phone holding a stale song
     // can't jump the display to a block in the wrong place.
-    const section = parseSections(liveSong.music_ministry_lyrics || liveSong.display_lyrics).find((s) => s.block === block);
+    const section = parseSections(live.music_ministry_lyrics || live.display_lyrics).find((s) => s.block === block);
     if (!section) return { ok: false, message: 'Section not in the live song' };
     displayChannelRef.current?.postMessage({ type: 'scroll', block });
     return { ok: true, message: section.name };

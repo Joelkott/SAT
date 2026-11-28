@@ -109,24 +109,29 @@ export default function ScrollScrubber({ value, disabled, onScrub, onCommit, cla
     >
       {/* Filled part: how far into the song the display is */}
       <div
-        className={`absolute inset-x-0 top-0 rounded-3xl bg-accent/15 ${dragging ? '' : 'transition-[height] duration-200'}`}
+        className={`absolute inset-x-0 top-0 rounded-t-[22px] bg-accent/15 ${dragging ? '' : 'transition-[height] duration-200'}`}
         style={{ height: `${shown * 100}%` }}
       />
-      {/* Detent marks */}
-      <div className="absolute inset-y-4 left-1/2 -translate-x-1/2 w-px flex flex-col justify-between pointer-events-none">
-        {Array.from({ length: 11 }, (_, i) => <span key={i} className={`block h-px bg-edge-strong ${i % 5 === 0 ? 'w-6 -ml-3' : 'w-3 -ml-1.5 opacity-60'}`} />)}
+      {/* Tick lines every 10% across the width (bolder at start, middle, end) */}
+      <div className="absolute inset-x-6 flex flex-col justify-between pointer-events-none" style={{ top: '2.25rem', bottom: '2.25rem' }} aria-hidden>
+        {Array.from({ length: 11 }, (_, i) => (
+          <span key={i} className={`block h-px w-full ${i % 5 === 0 ? 'bg-edge-strong' : 'bg-edge opacity-70'}`} />
+        ))}
       </div>
+      <span className="absolute left-4 top-2 text-[11px] font-semibold uppercase tracking-wider text-ink-mute pointer-events-none" aria-hidden>Start</span>
+      <span className="absolute left-4 bottom-2 text-[11px] font-semibold uppercase tracking-wider text-ink-mute pointer-events-none" aria-hidden>End</span>
       {/* Thumb */}
       <div
-        className={`absolute left-2 right-2 h-[4.5rem] -translate-y-1/2 rounded-2xl flex flex-col items-center justify-center gap-1 text-base font-bold tabular-nums shadow pointer-events-none
+        className={`absolute left-1/2 -translate-x-1/2 w-[min(70%,16rem)] h-[4.5rem] -translate-y-1/2 rounded-2xl flex items-center justify-center gap-3 text-xl font-bold tabular-nums shadow-lg shadow-black/40 pointer-events-none
           ${value === null ? 'bg-surface-raised text-ink-mute border border-edge' : 'bg-accent-deep text-on-accent'}
-          ${dragging ? 'scale-105' : 'transition-[top,transform] duration-200'}`}
+          ${dragging ? 'scale-[1.04]' : 'transition-[top,transform] duration-200'}`}
         style={{ top: `calc(2.25rem + ${shown} * (100% - 4.5rem))` }}
       >
         {/* Grip lines: reads as "drag me" */}
         <span className="flex flex-col gap-1" aria-hidden>
-          <span className="block w-8 h-0.5 rounded-full bg-current opacity-60" />
-          <span className="block w-8 h-0.5 rounded-full bg-current opacity-60" />
+          <span className="block w-6 h-0.5 rounded-full bg-current opacity-60" />
+          <span className="block w-6 h-0.5 rounded-full bg-current opacity-60" />
+          <span className="block w-6 h-0.5 rounded-full bg-current opacity-60" />
         </span>
         <span>{value === null ? '–' : `${pct}%`}</span>
       </div>

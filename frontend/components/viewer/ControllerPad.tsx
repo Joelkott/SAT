@@ -52,8 +52,9 @@ function sectionTone(short: string): string {
 
 const btnSmallGrid =
   'min-h-12 rounded-xl border border-edge bg-surface-raised text-ink text-sm font-semibold cursor-pointer active:bg-surface-hover disabled:opacity-40 disabled:cursor-default';
-const btnZoom =
-  'min-h-16 rounded-2xl border border-edge bg-surface-raised text-ink text-lg font-semibold cursor-pointer active:bg-surface-hover disabled:opacity-40 disabled:cursor-default';
+const btnZoomSmall =
+  'min-h-10 rounded-lg border border-edge bg-surface-raised text-ink-dim text-sm font-medium cursor-pointer active:bg-surface-hover disabled:opacity-40 disabled:cursor-default';
+const SCRUB_MIN_PX = 160; // below this the page scrolls instead (tiny screens)
 const btnPrimary =
   'flex-1 min-h-16 rounded-2xl border border-edge-strong bg-surface-raised text-ink text-xl font-bold cursor-pointer active:bg-surface-hover disabled:opacity-40 disabled:cursor-default';
 const btnDanger =
@@ -253,6 +254,35 @@ export default function ControllerPad({
     return () => { cancelled = true; };
   }, [liveSongId, disabled, capabilities.display, queryPos]);
 
+  // Scroll mode: size the scrubber to the space left on screen (below the
+  // controls above it, above the zoom row and the fixed Prev/Next bar).
+  const scrubWrapRef = useRef<HTMLDivElement>(null);
+  const [scrubHeight, setScrubHeight] = useState<number | null>(null);
+  const showScrubber = capabilities.display && !!liveSongId && scrollMode === 'scroll' && !(tab === 'bible' && showBible);
+  useEffect(() => {
+    if (!showScrubber) return;
+    window.scrollTo(0, 0);
+    // Measure the real overflow and give it back from the scrubber, so every
+    // wrapper's padding and the fixed Prev/Next bar are accounted for.
+    const fit = () => {
+      const el = scrubWrapRef.current;
+      if (!el) return;
+      const vh = window.visualViewport?.height ?? window.innerHeight;
+      const excess = document.documentElement.scrollHeight - vh;
+      const cur = el.getBoundingClientRect().height;
+      const next = Math.max(SCRUB_MIN_PX, Math.floor(cur - excess));
+      if (Math.abs(next - cur) >= 1) setScrubHeight(next);
+    };
+    const raf = requestAnimationFrame(fit);
+    window.addEventListener('resize', fit);
+    window.visualViewport?.addEventListener('resize', fit);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener('resize', fit);
+      window.visualViewport?.removeEventListener('resize', fit);
+    };
+  }, [showScrubber]);
+
   const jumpToSection = async (sec: Section) => {
     hapticTick('medium');
     setActiveBlock(sec.block);
@@ -368,17 +398,31 @@ export default function ControllerPad({
 
       {activeTab === 'songs' ? (
         <div className="space-y-3">
+          {/* Live song + song list + clear in one row, so the controls below
+              get the screen. */}
           {songsAvailable && (
-            <div className="flex items-center gap-2 min-w-0 px-1">
-              <span className="text-sm text-ink-mute shrink-0">Live:</span>
-              <span className="flex-1 min-w-0 truncate font-semibold">{liveTitle || 'Nothing live'}</span>
+            <div className="flex items-center gap-2">
+              <div className="flex-1 min-w-0 px-1">
+                <div className="text-xs text-ink-mute">Live</div>
+                <div className="truncate font-semibold">{liveTitle || 'Nothing live'}</div>
+              </div>
+              <button
+                type="button"
+                className="shrink-0 min-h-12 px-4 rounded-xl border border-edge bg-surface-raised text-ink font-semibold cursor-pointer active:bg-surface-hover"
+                onClick={() => { setShowSongs(true); loadQueue(); }}
+              >
+                Song list
+              </button>
+              <button type="button" className={btnDanger} disabled={isBusy('song.clear')} onClick={() => setConfirmClear(true)}>
+                Clear
+              </button>
             </div>
           )}
 
           {/* Display controls. Two modes: Sections (ProPresenter-style jump to
-              V1 / Ch / Br…) and Scroll (a big free scrubber). Zoom in both. */}
+              V1 / Ch / Br…) and Scroll (a big free scrubber). Zoom below both. */}
           {capabilities.display && (
-            <div className="space-y-3">
+            <>
               <div className="flex gap-1 p-1 rounded-xl bg-surface-sunken border border-edge" role="group" aria-label="Scroll mode">
                 <button type="button" className={tabBtn(scrollMode === 'sections')} onClick={() => chooseScrollMode('sections')} aria-pressed={scrollMode === 'sections'}>
                   Sections
@@ -429,64 +473,31 @@ export default function ControllerPad({
                   </div>
                 )
               ) : (
-                <div className="flex gap-3 items-stretch h-[58dvh] min-h-[22rem] max-h-[40rem]">
-                  <div className="flex-1 min-w-0 flex flex-col">
-                    <div className="px-1">
-                      <div className="text-6xl font-bold tabular-nums leading-none">
-                        {scrubPos === null ? '–' : `${Math.round(scrubPos * 100)}%`}
-                      </div>
-                      <div className="text-sm text-ink-mute mt-2">
-                        Drag the bar — top is the start of the song, bottom the end.
-                      </div>
-                    </div>
-                    <div className="mt-auto grid grid-cols-1 gap-2">
-                      <button type="button" className={btnZoom} disabled={isBusy('zoom', SCROLL_MAX_IN_FLIGHT)}
-                        onClick={() => send('display.zoom', { delta: 0.1 }, 'zoom')} aria-label="Zoom in">
-                        Zoom +
-                      </button>
-                      <button type="button" className={btnZoom} disabled={isBusy('zoom', SCROLL_MAX_IN_FLIGHT)}
-                        onClick={() => send('display.zoom', { delta: -0.1 }, 'zoom')} aria-label="Zoom out">
-                        Zoom −
-                      </button>
-                    </div>
-                  </div>
+                // Fills exactly the space left above the zoom row and the
+                // Prev/Next bar, so the page itself never needs scrolling.
+                <div ref={scrubWrapRef} style={{ height: scrubHeight ?? undefined }} className={scrubHeight ? '' : 'h-[50dvh]'}>
                   <ScrollScrubber
                     value={scrubPos}
                     disabled={disabled}
                     onScrub={handleScrub}
-                    className="w-32 h-full shrink-0"
+                    className="w-full h-full"
                   />
                 </div>
               )}
 
-              {liveSongId && scrollMode === 'sections' && (
+              {liveSongId && (
                 <div className="grid grid-cols-2 gap-2">
-                  <button type="button" className={btnSmallGrid} disabled={isBusy('zoom', SCROLL_MAX_IN_FLIGHT)}
+                  <button type="button" className={btnZoomSmall} disabled={isBusy('zoom', SCROLL_MAX_IN_FLIGHT)}
                     onClick={() => send('display.zoom', { delta: -0.1 }, 'zoom')} aria-label="Zoom out">
                     Zoom −
                   </button>
-                  <button type="button" className={btnSmallGrid} disabled={isBusy('zoom', SCROLL_MAX_IN_FLIGHT)}
+                  <button type="button" className={btnZoomSmall} disabled={isBusy('zoom', SCROLL_MAX_IN_FLIGHT)}
                     onClick={() => send('display.zoom', { delta: 0.1 }, 'zoom')} aria-label="Zoom in">
                     Zoom +
                   </button>
                 </div>
               )}
-            </div>
-          )}
-
-          {songsAvailable && (
-            <div className="flex gap-2">
-              <button
-                type="button"
-                className="flex-1 min-h-12 rounded-xl border border-edge bg-surface-raised text-ink font-semibold cursor-pointer active:bg-surface-hover"
-                onClick={() => { setShowSongs(true); loadQueue(); }}
-              >
-                Song list
-              </button>
-              <button type="button" className={btnDanger} disabled={isBusy('song.clear')} onClick={() => setConfirmClear(true)}>
-                Clear
-              </button>
-            </div>
+            </>
           )}
 
           {!songsAvailable && !capabilities.display && (
