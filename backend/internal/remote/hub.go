@@ -497,10 +497,14 @@ func (h *Hub) ResolvePair(token, username, role string) (Pair, error) {
 	if !hit {
 		p, err := h.store.ByTokenHash(hash)
 		if err != nil {
-			if !errors.Is(err, ErrPairNotFound) {
-				log.Printf("remote: resolve pair: %v", err)
+			if errors.Is(err, ErrPairNotFound) {
+				return Pair{}, ErrPairInvalid
 			}
-			return Pair{}, ErrPairInvalid
+			// A database blip (restart, deploy, dropped connection) is NOT an
+			// unpair: pair_invalid makes the phone delete its token for good.
+			// Surface it as a plain server error so the phone just retries.
+			log.Printf("remote: resolve pair: %v", err)
+			return Pair{}, fmt.Errorf("resolve pair: %w", err)
 		}
 		cp = cachedPair{pair: p, exp: now.Add(pairCacheTTL)}
 	}

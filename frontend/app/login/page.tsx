@@ -5,6 +5,7 @@ import api from '@/lib/api';
 import { BookOpenIcon, EyeIcon, EyeOffIcon } from '@/components/icons';
 import TeamSelect from '@/components/TeamSelect';
 import { isPhone, FULL_PAGE_KEY, VIEWER_MODE_KEY } from '@/lib/device';
+import { getPairToken } from '@/lib/remote';
 
 const TEAMS = [
   { value: 'media', label: 'Media' },
@@ -43,8 +44,11 @@ export default function LoginPage() {
       localStorage.setItem('sat-token', res.data.token);
       localStorage.setItem('sat-role', res.data.role);
       localStorage.setItem('sat-last-team', username);
-      // Every sign-in offers the phone choice (Remote control / Songbook) again.
-      localStorage.removeItem(VIEWER_MODE_KEY);
+      // Sign-in offers the phone choice (Remote control / Songbook) again —
+      // unless this phone is still paired: then it goes straight back to the
+      // remote. (A pair belongs to one team account; if a different team signs
+      // in, the server rejects the pair and the phone forgets it then.)
+      if (!getPairToken()) localStorage.removeItem(VIEWER_MODE_KEY);
       sessionStorage.removeItem(FULL_PAGE_KEY);
       // Only same-site paths: "/viewer" ok; "//evil.com", "/\evil.com" and "https://…" are not
       // (browsers treat a backslash after the leading slash like a second slash).
