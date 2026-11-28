@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState, useRef } from 'react';
 import { Song } from '@/lib/api';
-import SplitLyricsView from '@/components/SplitLyricsView';
+import SplitLyricsView, { type ScrollCommand } from '@/components/SplitLyricsView';
 import { parseVerses } from '@/components/bible/verseUtils';
 import { useFitText } from '@/components/bible/scriptureFit';
 import Dissolve from '@/components/bible/Dissolve';
@@ -100,7 +100,7 @@ export default function Display() {
   applyAlignRef.current = applyAlign;
   const [zoomLevel, setZoomLevel] = useState(1.0);
   // Latest remote scroll request; seq bumps so repeats still trigger.
-  const [scrollCmd, setScrollCmd] = useState<{ seq: number; dir: 1 | -1; amount: 'step' | 'page' }>({ seq: 0, dir: 1, amount: 'step' });
+  const [scrollCmd, setScrollCmd] = useState<ScrollCommand>({ seq: 0 });
   const [showControls, setShowControls] = useState(true);
   const controlsTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
@@ -227,6 +227,9 @@ export default function Display() {
         const amount: 'step' | 'page' = data.amount === 'page' ? 'page' : 'step';
         const dir: 1 | -1 = data.dir;
         setScrollCmd((s) => ({ seq: s.seq + 1, dir, amount }));
+      } else if (data?.type === 'scroll' && typeof data.to === 'number' && Number.isFinite(data.to)) {
+        const to = Math.min(1, Math.max(0, data.to));
+        setScrollCmd((s) => ({ seq: s.seq + 1, to }));
       }
       if (data?.type === 'zoom' && typeof data.zoomLevel === 'number') {
         setZoomLevel(data.zoomLevel);

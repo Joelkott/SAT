@@ -11,7 +11,16 @@ interface SplitLyricsViewProps {
   textAlign?: 'left' | 'center' | 'right';
   songId?: string;
   /** Remote scroll (phone controller); a new `seq` triggers one scroll. */
-  scrollCommand?: { seq: number; dir: 1 | -1; amount: 'step' | 'page' };
+  scrollCommand?: ScrollCommand;
+}
+
+/** Either a relative step (`dir` + `amount`, older phones) or an absolute
+ *  target from the phone's scrubber (`to`, 0 = top … 1 = end). */
+export interface ScrollCommand {
+  seq: number;
+  dir?: 1 | -1;
+  amount?: 'step' | 'page';
+  to?: number;
 }
 
 interface Pane {
@@ -58,6 +67,11 @@ export default function SplitLyricsView({ lyrics, zoomLevel, language, textAlign
   useEffect(() => {
     if (!scrollCommand || scrollCommand.seq === lastScrollSeq.current) return;
     lastScrollSeq.current = scrollCommand.seq;
+    if (typeof scrollCommand.to === 'number') {
+      scrollMemory.scrollPaneTo(0, scrollCommand.to);
+      return;
+    }
+    if (!scrollCommand.dir) return;
     const el = containerRef.current?.querySelector<HTMLElement>('[data-pane-index="0"]');
     const h = el?.clientHeight ?? 0;
     const frac = scrollCommand.amount === 'page' ? 0.8 : 0.25;

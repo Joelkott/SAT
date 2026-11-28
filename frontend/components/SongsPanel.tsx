@@ -36,6 +36,9 @@ export interface SongsPanelHandle {
   queueRemove(queueItemId: number): Promise<PanelResult>;
   zoom(arg: { delta?: number; value?: number }): Promise<PanelResult>;
   scroll(dir: 1 | -1, amount: 'step' | 'page'): Promise<PanelResult>;
+  /** Absolute scroll (phone scrubber). `null` only reports the position. The
+   *  result message is the display's position as "NN%". */
+  scrollTo(ratio: number | null): Promise<PanelResult>;
   refreshQueue(): void;
   republishLive(): void;
 }
@@ -748,6 +751,28 @@ function SongsPanel({ onSongPingChange }: SongsPanelProps, ref: ForwardedRef<Son
     return { ok: true };
   };
 
+  // The display window saves each song's offset (display-scroll:<id>, a ratio
+  // per pane) in shared localStorage; pane 0 is the one the remote moves.
+  const displayPosition = (songId: string): number => {
+    try {
+      const raw = JSON.parse(localStorage.getItem(`display-scroll:${songId}`) || '[]');
+      const r = Array.isArray(raw) ? Number(raw[0]) : 0;
+      return Number.isFinite(r) ? Math.min(1, Math.max(0, r)) : 0;
+    } catch {
+      return 0;
+    }
+  };
+
+  const scrollTo = async (ratio: number | null): Promise<PanelResult> => {
+    if (isGuest()) return VIEW_ONLY;
+    const songId = liveSongIdRef.current;
+    if (!songId) return { ok: false, message: 'Nothing live to scroll' };
+    if (ratio === null) return { ok: true, message: `${Math.round(displayPosition(songId) * 100)}%` };
+    const to = Math.min(1, Math.max(0, ratio));
+    displayChannelRef.current?.postMessage({ type: 'scroll', to });
+    return { ok: true, message: `${Math.round(to * 100)}%` };
+  };
+
   const refreshQueue = () => {
     setQueueRefresh((n) => n + 1);
   };
@@ -760,7 +785,7 @@ function SongsPanel({ onSongPingChange }: SongsPanelProps, ref: ForwardedRef<Son
   // Latest-ref delegation: the handle is created once but always calls the
   // current render's closures (fresh songs, zoomLevel, liveSong).
   const apiRef = useRef<SongsPanelHandle>(null!);
-  apiRef.current = { sendSongLive, queueStep, clearLive, queueAdd, queueRemove, zoom, scroll, refreshQueue, republishLive };
+  apiRef.current = { sendSongLive, queueStep, clearLive, queueAdd, queueRemove, zoom, scroll, scrollTo, refreshQueue, republishLive };
   useImperativeHandle(ref, () => ({
     sendSongLive: (id) => apiRef.current.sendSongLive(id),
     queueStep: (d) => apiRef.current.queueStep(d),
@@ -769,6 +794,7 @@ function SongsPanel({ onSongPingChange }: SongsPanelProps, ref: ForwardedRef<Son
     queueRemove: (id) => apiRef.current.queueRemove(id),
     zoom: (a) => apiRef.current.zoom(a),
     scroll: (d, a) => apiRef.current.scroll(d, a),
+    scrollTo: (r) => apiRef.current.scrollTo(r),
     refreshQueue: () => apiRef.current.refreshQueue(),
     republishLive: () => apiRef.current.republishLive(),
   }), []);

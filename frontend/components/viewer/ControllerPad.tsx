@@ -12,6 +12,7 @@ import {
   RemoteCommandType,
 } from '@/lib/remote';
 import { BellIcon } from '@/components/icons';
+import ScrollScrubber from '@/components/viewer/ScrollScrubber';
 
 interface ControllerPadProps {
   token: string;
@@ -36,8 +37,6 @@ const STEP_SEND_KEY = 'sat-remote-step-send';
 const TAB_KEY = 'sat-remote-tab';
 const SCROLL_MAX_IN_FLIGHT = 3;
 
-const btnScroll =
-  'w-full min-h-24 rounded-2xl bg-accent-deep text-on-accent text-2xl font-bold cursor-pointer active:bg-accent disabled:opacity-40 disabled:cursor-default';
 const btnSmallGrid =
   'min-h-12 rounded-xl border border-edge bg-surface-raised text-ink text-sm font-semibold cursor-pointer active:bg-surface-hover disabled:opacity-40 disabled:cursor-default';
 const btnPrimary =
@@ -148,6 +147,69 @@ export default function ControllerPad({
   };
 
   const isBusy = (key: string, max = 1) => disabled || (pending[key] || 0) >= max;
+
+  // ===== Scroll scrubber =====
+  // Absolute positions (0 = top, 1 = end). At most one command in flight; while
+  // it's out, newer drag positions just overwrite the target, so the display
+  // always ends on where the finger stopped and the queue never backs up.
+  const [scrubPos, setScrubPos] = useState<number | null>(null);
+  const scrubTarget = useRef<number | null>(null);
+  const scrubSent = useRef<number | null>(null);
+  const scrubInFlight = useRef(false);
+  const scrubFailShown = useRef(0);
+
+  const scrubFailed = useCallback((text: string) => {
+    // One message per few seconds, not one per drag step.
+    const now = Date.now();
+    if (now - scrubFailShown.current < FEEDBACK_MS) return;
+    scrubFailShown.current = now;
+    showFeedback({ ok: false, text });
+  }, [showFeedback]);
+
+  const pumpScrub = useCallback(async () => {
+    if (scrubInFlight.current) return;
+    const to = scrubTarget.current;
+    if (to === null || to === scrubSent.current) return;
+    scrubInFlight.current = true;
+    scrubSent.current = to;
+    try {
+      const r = await remoteApi.submit(token, { id: newCommandId(), type: 'display.scroll', args: { to } });
+      if (r.status === 'offline') scrubFailed('✗ Control window offline');
+      else if (r.status === 'timeout') scrubFailed('? Not confirmed — check the screen');
+      else if (r.status !== 'done') scrubFailed(`✗ ${r.message || 'Failed'}`);
+    } catch (err: any) {
+      if (errorCode(err) === 'pair_invalid') { onUnpaired(); return; }
+      scrubFailed("✗ Couldn't reach the server");
+    } finally {
+      scrubInFlight.current = false;
+    }
+    pumpScrub();
+  }, [token, onUnpaired, scrubFailed]);
+
+  const handleScrub = useCallback((ratio: number) => {
+    const to = Math.round(ratio * 100) / 100; // 1% steps: plenty for lyrics, fewer duplicates
+    setScrubPos(to);
+    scrubTarget.current = to;
+    pumpScrub();
+  }, [pumpScrub]);
+
+  // New live song: ask the laptop where the display already is (it reopens
+  // each song where it was left), so the thumb starts in the right place.
+  useEffect(() => {
+    setScrubPos(null);
+    scrubTarget.current = null;
+    scrubSent.current = null;
+    if (!liveSongId || disabled || !capabilities.display) return;
+    let cancelled = false;
+    remoteApi.submit(token, { id: newCommandId(), type: 'display.scroll', args: { query: true } })
+      .then((r) => {
+        if (cancelled || scrubTarget.current !== null || r.status !== 'done') return;
+        const m = /(\d+)%/.exec(r.message || '');
+        if (m) setScrubPos(Math.min(100, Number(m[1])) / 100);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [liveSongId, disabled, capabilities.display, token]);
 
   // Notify the other accounts about a song (not a remote command — it goes
   // to every other control window as a banner).
@@ -261,42 +323,35 @@ export default function ControllerPad({
             </div>
           )}
 
-          {/* Display controls: Scroll up/down are the primary, biggest
-              buttons; page and zoom sit in a compact row below. */}
+          {/* Display controls: a tall scrubber on the side moves the display
+              to any point in the song; zoom sits beside it. */}
           {capabilities.display && (
-            <div className="space-y-2">
-              <button type="button" className={btnScroll} disabled={isBusy('scroll', SCROLL_MAX_IN_FLIGHT)}
-                onClick={() => send('display.scroll', { dir: -1, amount: 'step' }, 'scroll')}
-                aria-label="Scroll the display up">
-                ▲ Scroll up
-              </button>
-              <button type="button" className={btnScroll} disabled={isBusy('scroll', SCROLL_MAX_IN_FLIGHT)}
-                onClick={() => send('display.scroll', { dir: 1, amount: 'step' }, 'scroll')}
-                aria-label="Scroll the display down">
-                ▼ Scroll down
-              </button>
-              <div className="grid grid-cols-4 gap-2">
-                <button type="button" className={btnSmallGrid} disabled={isBusy('scroll', SCROLL_MAX_IN_FLIGHT)}
-                  onClick={() => send('display.scroll', { dir: -1, amount: 'page' }, 'scroll')}
-                  aria-label="Page up">
-                  Page ▲
-                </button>
-                <button type="button" className={btnSmallGrid} disabled={isBusy('scroll', SCROLL_MAX_IN_FLIGHT)}
-                  onClick={() => send('display.scroll', { dir: 1, amount: 'page' }, 'scroll')}
-                  aria-label="Page down">
-                  Page ▼
-                </button>
-                <button type="button" className={btnSmallGrid} disabled={isBusy('zoom', SCROLL_MAX_IN_FLIGHT)}
-                  onClick={() => send('display.zoom', { delta: -0.1 }, 'zoom')}
-                  aria-label="Zoom out">
-                  Zoom −
-                </button>
-                <button type="button" className={btnSmallGrid} disabled={isBusy('zoom', SCROLL_MAX_IN_FLIGHT)}
-                  onClick={() => send('display.zoom', { delta: 0.1 }, 'zoom')}
-                  aria-label="Zoom in">
-                  Zoom +
-                </button>
+            <div className="flex gap-3 items-stretch">
+              <div className="flex-1 min-w-0 flex flex-col gap-2">
+                <p className="text-sm text-ink-mute px-1">
+                  {liveSongId
+                    ? 'Drag the bar to scroll the screen — top is the start of the song, bottom the end.'
+                    : 'Send a song live to scroll it from here.'}
+                </p>
+                <div className="mt-auto grid grid-cols-1 gap-2">
+                  <button type="button" className={btnSmallGrid} disabled={isBusy('zoom', SCROLL_MAX_IN_FLIGHT)}
+                    onClick={() => send('display.zoom', { delta: 0.1 }, 'zoom')}
+                    aria-label="Zoom in">
+                    Zoom +
+                  </button>
+                  <button type="button" className={btnSmallGrid} disabled={isBusy('zoom', SCROLL_MAX_IN_FLIGHT)}
+                    onClick={() => send('display.zoom', { delta: -0.1 }, 'zoom')}
+                    aria-label="Zoom out">
+                    Zoom −
+                  </button>
+                </div>
               </div>
+              <ScrollScrubber
+                value={scrubPos}
+                disabled={disabled || !liveSongId}
+                onScrub={handleScrub}
+                className="w-20 h-72 shrink-0"
+              />
             </div>
           )}
 

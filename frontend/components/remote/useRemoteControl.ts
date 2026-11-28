@@ -188,6 +188,9 @@ export function useRemoteControl(opts: UseRemoteControlOptions): RemoteControl {
         return bible.clear();
       case 'display.scroll':
         if (!songs) return { ok: false, message: 'Not ready' };
+        // Scrubber: absolute `to` (0–1), or `query` to read the position.
+        if (args.query === true) return songs.scrollTo(null);
+        if (typeof args.to === 'number' && Number.isFinite(args.to)) return songs.scrollTo(args.to);
         return songs.scroll(args.dir === -1 ? -1 : 1, args.amount === 'page' ? 'page' : 'step');
       case 'display.zoom':
         if (!songs) return { ok: false, message: 'Not ready' };
@@ -249,7 +252,9 @@ export function useRemoteControl(opts: UseRemoteControlOptions): RemoteControl {
               res = await withCap(runCommand(cmd), COMMAND_CAP_MS)
                 .catch((e: any) => ({ ok: false, message: String(e?.message || e) }));
               remember(cmd.id);
-              showToast(cmd, res);
+              // A position query (phone opening/switching song) changes nothing on screen.
+              const isQuery = cmd.type === 'display.scroll' && (cmd.args as any)?.query === true;
+              if (!isQuery) showToast(cmd, res);
             }
             await remoteApi.ack(controlIdRef.current, leaseRef.current, cmd.seq, res.ok, res.message).catch(() => {});
           }

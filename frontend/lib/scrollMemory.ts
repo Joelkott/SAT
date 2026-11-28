@@ -54,6 +54,8 @@ export interface ScrollMemory {
    *  or there is nothing to scroll. The resulting scroll events save the new
    *  position through onPaneScroll as usual. */
   scrollPane: (index: number, px: number) => boolean;
+  /** scroll box `index` to `ratio` of its travel (0 = top, 1 = end), smoothly. */
+  scrollPaneTo: (index: number, ratio: number) => boolean;
 }
 
 /**
@@ -161,9 +163,20 @@ export function useScrollMemory(storageKey: string | undefined): ScrollMemory {
     return true;
   }, []);
 
+  const scrollPaneTo = useCallback((index: number, ratio: number) => {
+    const el = elements.current[index];
+    if (!el) return false;
+    const max = el.scrollHeight - el.clientHeight;
+    if (max <= 0) return false;
+    // Smooth: scrubber updates arrive a few times a second, and each new
+    // target retargets the glide, so the projector never jumps.
+    el.scrollTo({ top: Math.min(1, Math.max(0, ratio)) * max, behavior: 'smooth' });
+    return true;
+  }, []);
+
   // Stable identity so callers can list it as an effect dependency.
   return useMemo(
-    () => ({ paneRef, onPaneScroll, restore, scrollPane }),
-    [paneRef, onPaneScroll, restore, scrollPane]
+    () => ({ paneRef, onPaneScroll, restore, scrollPane, scrollPaneTo }),
+    [paneRef, onPaneScroll, restore, scrollPane, scrollPaneTo]
   );
 }
