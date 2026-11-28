@@ -49,6 +49,12 @@ const SCROLL_MAX_IN_FLIGHT = 3;
 const SCROLL_MODE_KEY = 'sat-remote-scroll-mode';
 type ScrollMode = 'scroll' | 'sections';
 
+function paneLabel(i: number, n: number): string {
+  if (n === 2) return i === 0 ? 'Top pane' : 'Bottom pane';
+  if (n === 3) return ['Top', 'Middle', 'Bottom'][i];
+  return `Pane ${i + 1}`;
+}
+
 function timeAgo(at: number, now: number): string {
   const s = Math.max(0, Math.round((now - at) / 1000));
   if (s < 45) return 'just now';
@@ -198,6 +204,13 @@ export default function ControllerPad({
     send('song.live', { song_id: songId }, key);
   };
 
+  // ===== Split screen: which display pane the phone steers =====
+  const [paneCount, setPaneCount] = useState(1);
+  const [pane, setPane] = useState(0);
+  const selPane = Math.min(pane, paneCount - 1);
+  const paneRef = useRef(0);
+  paneRef.current = selPane;
+
   // ===== Scroll scrubber =====
   // Absolute positions (0 = top, 1 = end). At most one command in flight; while
   // it's out, newer drag positions just overwrite the target, so the display
@@ -223,7 +236,7 @@ export default function ControllerPad({
     scrubInFlight.current = true;
     scrubSent.current = to;
     try {
-      const r = await remoteApi.submit(token, { id: newCommandId(), type: 'display.scroll', args: { to } });
+      const r = await remoteApi.submit(token, { id: newCommandId(), type: 'display.scroll', args: { to, pane: paneRef.current } });
       if (r.status === 'offline') scrubFailed('✗ Control window offline');
       else if (r.status === 'timeout') scrubFailed('? Not confirmed — check the screen');
       else if (r.status !== 'done') scrubFailed(`✗ ${r.message || 'Failed'}`);
@@ -237,7 +250,7 @@ export default function ControllerPad({
   }, [token, onUnpaired, scrubFailed]);
 
   const handleScrub = useCallback((ratio: number) => {
-    setActiveBlock(null);
+    setActiveFor(paneRef.current, null);
     // 0.25% steps: fine enough for long songs, still drops duplicate moves.
     const to = Math.round(ratio * 400) / 400;
     setScrubPos(to);
@@ -247,10 +260,15 @@ export default function ControllerPad({
 
   // Ask the laptop where the display is (it reopens each song where it was
   // left, and a section jump lands somewhere only the display knows).
-  const queryPos = useCallback(async () => {
+  // The reply ("37% · 2 panes") also says how many panes the display has.
+  const queryPos = useCallback(async (forPane?: number) => {
+    const p = forPane ?? paneRef.current;
     try {
-      const r = await remoteApi.submit(token, { id: newCommandId(), type: 'display.scroll', args: { query: true } });
-      if (scrubInFlight.current || r.status !== 'done') return;
+      const r = await remoteApi.submit(token, { id: newCommandId(), type: 'display.scroll', args: { query: true, pane: p } });
+      if (r.status !== 'done') return;
+      const n = /(\d+) panes?/.exec(r.message || '');
+      if (n) setPaneCount(Math.max(1, Math.min(8, Number(n[1]))));
+      if (scrubInFlight.current || p !== paneRef.current) return;
       const m = /(\d+)%/.exec(r.message || '');
       if (m) setScrubPos(Math.min(100, Number(m[1])) / 100);
     } catch {}
@@ -269,14 +287,24 @@ export default function ControllerPad({
     try { localStorage.setItem(SCROLL_MODE_KEY, m); } catch {}
   };
   const [sections, setSections] = useState<Section[] | null>(null); // null = loading
-  const [activeBlock, setActiveBlock] = useState<number | null>(null);
+  // Section last jumped to, per pane (each pane is steered on its own).
+  const [activeBlocks, setActiveBlocks] = useState<Record<number, number>>({});
+  const activeBlock = activeBlocks[selPane] ?? null;
+  const setActiveFor = useCallback((p: number, block: number | null) => {
+    setActiveBlocks((m) => {
+      const next = { ...m };
+      if (block === null) delete next[p];
+      else next[p] = block;
+      return next;
+    });
+  }, []);
   const posTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (posTimer.current) clearTimeout(posTimer.current); }, []);
 
   // New live song: reset, read its sections, and sync the scrubber thumb.
   useEffect(() => {
     setScrubPos(null);
-    setActiveBlock(null);
+    setActiveBlocks({});
     setSections(null);
     scrubTarget.current = null;
     scrubSent.current = null;
@@ -330,17 +358,51 @@ export default function ControllerPad({
       window.removeEventListener('resize', fit);
       window.visualViewport?.removeEventListener('resize', fit);
     };
-  }, [showScrubber, barH, liveTitle]);
+  }, [showScrubber, barH, liveTitle, paneCount]);
 
   const jumpToSection = async (sec: Section) => {
     hapticTick('medium');
-    setActiveBlock(sec.block);
+    setActiveFor(selPane, sec.block);
     setScrubPos(null);
-    await send('display.scroll', { block: sec.block }, 'section');
+    await send('display.scroll', { block: sec.block, pane: selPane }, 'section');
     // The display glides there; read back where it landed for the scrubber.
     if (posTimer.current) clearTimeout(posTimer.current);
-    posTimer.current = setTimeout(queryPos, 900);
+    posTimer.current = setTimeout(() => queryPos(), 900);
   };
+
+  // Steer another pane: its own position and highlighted section.
+  const choosePane = (p: number) => {
+    if (p === selPane) return;
+    hapticTick('light');
+    setPane(p);
+    setScrubPos(null);
+    scrubTarget.current = null;
+    scrubSent.current = null;
+    queryPos(p);
+  };
+
+  // Split / unsplit the display (1 <-> 2 panes).
+  const handleSplit = async () => {
+    const action = paneCount >= 2 ? 'remove' : 'add';
+    hapticTick('medium');
+    setPaneCount(action === 'add' ? 2 : 1);
+    if (action === 'remove') setPane(0);
+    await send('display.split', { action }, 'split');
+    // The display saves its new layout a moment later; read it back.
+    if (posTimer.current) clearTimeout(posTimer.current);
+    posTimer.current = setTimeout(() => queryPos(), 700);
+  };
+
+  // Splits made at the laptop show up here too: re-check every 15s while
+  // the Songs controls are on screen.
+  const songsTabShown = !(tab === 'bible' && showBible);
+  useEffect(() => {
+    if (!liveSongId || disabled || !capabilities.display || !songsTabShown) return;
+    const id = setInterval(() => {
+      if (document.visibilityState === 'visible' && !scrubInFlight.current) queryPos();
+    }, 15000);
+    return () => clearInterval(id);
+  }, [liveSongId, disabled, capabilities.display, songsTabShown, queryPos]);
 
   // Notify the other accounts about a song (not a remote command — it goes
   // to every other control window as a banner).
@@ -499,9 +561,27 @@ export default function ControllerPad({
               </div>
               <div className="flex items-center gap-2">
                 {modeToggle}
+                {capabilities.display && liveSongId && (
+                  <button
+                    type="button"
+                    onClick={handleSplit}
+                    disabled={disabled || isBusy('split')}
+                    aria-pressed={paneCount >= 2}
+                    aria-label={paneCount >= 2 ? 'Unsplit the display (back to one pane)' : 'Split the display into top and bottom panes'}
+                    title={paneCount >= 2 ? 'Unsplit' : 'Split screen'}
+                    className={`shrink-0 w-12 h-12 rounded-xl border flex items-center justify-center cursor-pointer transition-colors duration-150 disabled:opacity-40 disabled:cursor-default ${
+                      paneCount >= 2 ? 'bg-accent-deep text-on-accent border-accent' : 'bg-surface-raised text-ink-dim border-edge active:bg-surface-hover'
+                    }`}
+                  >
+                    <svg viewBox="0 0 20 20" className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth={1.8} aria-hidden>
+                      <rect x="3" y="2.5" width="14" height="15" rx="2" />
+                      <path d="M3 10h14" strokeDasharray={paneCount >= 2 ? undefined : '2 2'} />
+                    </svg>
+                  </button>
+                )}
                 <button
                   type="button"
-                  className="flex-1 min-h-12 px-4 rounded-xl border border-edge bg-surface-raised text-ink font-semibold cursor-pointer active:bg-surface-hover"
+                  className="flex-1 min-w-0 min-h-12 px-2 rounded-xl border border-edge bg-surface-raised text-ink text-sm min-[400px]:text-base font-semibold whitespace-nowrap cursor-pointer active:bg-surface-hover"
                   onClick={() => { setShowSongs(true); loadQueue(); }}
                 >
                   Song list
@@ -510,6 +590,25 @@ export default function ControllerPad({
                   Clear
                 </button>
               </div>
+
+              {/* Split screen: which pane the controls below steer */}
+              {capabilities.display && liveSongId && paneCount >= 2 && (
+                <div className="flex gap-1 p-1 rounded-xl bg-surface-sunken border border-edge" role="group" aria-label="Pane to control">
+                  {Array.from({ length: paneCount }, (_, i) => (
+                    <button
+                      key={i}
+                      type="button"
+                      onClick={() => choosePane(i)}
+                      aria-pressed={selPane === i}
+                      className={`flex-1 h-9 rounded-lg text-sm font-semibold cursor-pointer transition-colors duration-150 ${
+                        selPane === i ? 'bg-accent-deep text-on-accent' : 'text-ink-dim hover:text-ink'
+                      }`}
+                    >
+                      {paneLabel(i, paneCount)}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 

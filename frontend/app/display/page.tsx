@@ -101,8 +101,11 @@ export default function Display() {
   const [zoomLevel, setZoomLevel] = useState(1.0);
   // Latest remote scroll request; seq bumps so repeats still trigger.
   const [scrollCmd, setScrollCmd] = useState<ScrollCommand>({ seq: 0 });
-  // Section chosen from the phone (lib/sections block), shaded on screen.
-  const [highlightBlock, setHighlightBlock] = useState<number | null>(null);
+  // Section chosen from the phone (lib/sections block) and the pane it was
+  // jumped in; shaded on screen.
+  const [highlight, setHighlight] = useState<{ pane: number; block: number } | null>(null);
+  // Phone split-screen requests (add a pane / remove the bottom one).
+  const [splitCmd, setSplitCmd] = useState<{ seq: number; action: 'add' | 'remove' }>({ seq: 0, action: 'add' });
   const [showControls, setShowControls] = useState(true);
   const controlsTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
@@ -199,7 +202,7 @@ export default function Display() {
       const data = event.data;
       if (data?.type === 'song' && data.song) {
         setSong(data.song as DisplaySong);
-        setHighlightBlock(null);
+        setHighlight(null);
         setScripture(null);
         setBlanked(false);
         try {
@@ -218,7 +221,7 @@ export default function Display() {
       }
       if (data?.type === 'clear') {
         setSong(null);
-        setHighlightBlock(null);
+        setHighlight(null);
         setScripture(null);
         localStorage.removeItem('lyrics-display-current');
         // Songs-tab live Clear sends blank: true (black, like Bible Clear);
@@ -227,19 +230,25 @@ export default function Display() {
       }
       // Remote scroll from a paired phone (via the control window). Only lyrics
       // scroll; while scripture or black is up SplitLyricsView isn't mounted, so it's ignored.
+      // `pane`: which split-screen pane (0 = top; older senders omit it).
+      const pane = Number.isInteger(data?.pane) && data.pane >= 0 ? data.pane : 0;
+      const dropHighlightIn = (p: number) => setHighlight((h) => (h && h.pane === p ? null : h));
       if (data?.type === 'scroll' && (data.dir === 1 || data.dir === -1)) {
         const amount: 'step' | 'page' = data.amount === 'page' ? 'page' : 'step';
         const dir: 1 | -1 = data.dir;
-        setScrollCmd((s) => ({ seq: s.seq + 1, dir, amount }));
-        setHighlightBlock(null);
+        setScrollCmd((s) => ({ seq: s.seq + 1, dir, amount, pane }));
+        dropHighlightIn(pane);
       } else if (data?.type === 'scroll' && Number.isInteger(data.block) && data.block >= 0) {
-        // Section jump: scroll there and shade that section.
-        setScrollCmd((s) => ({ seq: s.seq + 1, block: data.block }));
-        setHighlightBlock(data.block);
+        // Section jump: scroll that pane there and shade the section in it.
+        setScrollCmd((s) => ({ seq: s.seq + 1, block: data.block, pane }));
+        setHighlight({ pane, block: data.block });
       } else if (data?.type === 'scroll' && typeof data.to === 'number' && Number.isFinite(data.to)) {
         const to = Math.min(1, Math.max(0, data.to));
-        setScrollCmd((s) => ({ seq: s.seq + 1, to }));
-        setHighlightBlock(null); // free scrolling leaves the chosen section behind
+        setScrollCmd((s) => ({ seq: s.seq + 1, to, pane }));
+        dropHighlightIn(pane); // free scrolling leaves the chosen section behind
+      }
+      if (data?.type === 'split' && (data.action === 'add' || data.action === 'remove')) {
+        setSplitCmd((s) => ({ seq: s.seq + 1, action: data.action }));
       }
       if (data?.type === 'zoom' && typeof data.zoomLevel === 'number') {
         setZoomLevel(data.zoomLevel);
@@ -324,7 +333,7 @@ export default function Display() {
       ) : blanked ? (
         <div className="h-full w-full bg-black" />
       ) : song ? (
-        <SplitLyricsView lyrics={song.music_ministry_lyrics || song.display_lyrics || ''} zoomLevel={zoomLevel} language={song.language} textAlign={textAlign} songId={song.id} scrollCommand={scrollCmd} highlightBlock={highlightBlock} />
+        <SplitLyricsView lyrics={song.music_ministry_lyrics || song.display_lyrics || ''} zoomLevel={zoomLevel} language={song.language} textAlign={textAlign} songId={song.id} scrollCommand={scrollCmd} highlight={highlight} splitCommand={splitCmd} />
       ) : (
         <div className="h-full w-full flex items-center justify-center">
           <div className="text-center">

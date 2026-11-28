@@ -61,7 +61,7 @@ var CommandTypes = map[string]bool{
 	"song.live": true, "song.next": true, "song.prev": true, "song.clear": true,
 	"queue.add": true, "queue.remove": true,
 	"bible.send": true, "bible.step": true, "bible.clear": true,
-	"display.scroll": true, "display.zoom": true,
+	"display.scroll": true, "display.zoom": true, "display.split": true,
 }
 
 // Capabilities says which remote panels a phone gets, based on the control window's team.

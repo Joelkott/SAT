@@ -36,12 +36,14 @@ export interface SongsPanelHandle {
   queueAdd(songId: string): Promise<PanelResult>;
   queueRemove(queueItemId: number): Promise<PanelResult>;
   zoom(arg: { delta?: number; value?: number }): Promise<PanelResult>;
-  scroll(dir: 1 | -1, amount: 'step' | 'page'): Promise<PanelResult>;
+  scroll(dir: 1 | -1, amount: 'step' | 'page', pane?: number): Promise<PanelResult>;
   /** Absolute scroll (phone scrubber). `null` only reports the position. The
    *  result message is the display's position as "NN%". */
-  scrollTo(ratio: number | null): Promise<PanelResult>;
+  scrollTo(ratio: number | null, pane?: number): Promise<PanelResult>;
   /** Section jump (phone remote): lyric block index from lib/sections. */
-  scrollToSection(block: number): Promise<PanelResult>;
+  scrollToSection(block: number, pane?: number): Promise<PanelResult>;
+  /** Split screen on the display: add a pane, or remove the bottom one. */
+  split(action: 'add' | 'remove'): Promise<PanelResult>;
   refreshQueue(): void;
   republishLive(): void;
 }
@@ -768,38 +770,51 @@ function SongsPanel({ onSongPingChange }: SongsPanelProps, ref: ForwardedRef<Son
   };
 
   // Consumed by the /display window only; the control window never listens.
-  const scroll = async (dir: 1 | -1, amount: 'step' | 'page'): Promise<PanelResult> => {
+  // `pane` picks the split-screen pane (0 = top).
+  const scroll = async (dir: 1 | -1, amount: 'step' | 'page', pane = 0): Promise<PanelResult> => {
     if (isGuest()) return VIEW_ONLY;
     if (!remoteLiveSong()) return { ok: false, message: 'Nothing live to scroll' };
     setLiveSectionBlock(null);
-    displayChannelRef.current?.postMessage({ type: 'scroll', dir, amount });
+    displayChannelRef.current?.postMessage({ type: 'scroll', dir, amount, pane });
     return { ok: true };
   };
 
-  // The display window saves each song's offset (display-scroll:<id>, a ratio
-  // per pane) in shared localStorage; pane 0 is the one the remote moves.
-  const displayPosition = (songId: string): number => {
+  // The display window saves, per song, each pane's offset (display-scroll:<id>,
+  // a ratio per pane) and the split layout (split-layout:<id>, a height per
+  // pane) in shared localStorage — so this window can report both to phones.
+  const displayPosition = (songId: string, pane = 0): number => {
     try {
       const raw = JSON.parse(localStorage.getItem(`display-scroll:${songId}`) || '[]');
-      const r = Array.isArray(raw) ? Number(raw[0]) : 0;
+      const r = Array.isArray(raw) ? Number(raw[pane] ?? 0) : 0;
       return Number.isFinite(r) ? Math.min(1, Math.max(0, r)) : 0;
     } catch {
       return 0;
     }
   };
+  const displayPaneCount = (songId: string): number => {
+    try {
+      const raw = JSON.parse(localStorage.getItem(`split-layout:${songId}`) || '[]');
+      return Array.isArray(raw) && raw.length > 0 ? raw.length : 1;
+    } catch {
+      return 1;
+    }
+  };
+  // Reply format phones parse: "37% · 2 panes".
+  const positionReply = (pct: number, panes: number) => `${pct}% · ${panes} ${panes === 1 ? 'pane' : 'panes'}`;
 
-  const scrollTo = async (ratio: number | null): Promise<PanelResult> => {
+  const scrollTo = async (ratio: number | null, pane = 0): Promise<PanelResult> => {
     if (isGuest()) return VIEW_ONLY;
     const songId = remoteLiveSong()?.id;
     if (!songId) return { ok: false, message: 'Nothing live to scroll' };
-    if (ratio === null) return { ok: true, message: `${Math.round(displayPosition(songId) * 100)}%` };
+    const panes = displayPaneCount(songId);
+    if (ratio === null) return { ok: true, message: positionReply(Math.round(displayPosition(songId, pane) * 100), panes) };
     const to = Math.min(1, Math.max(0, ratio));
     setLiveSectionBlock(null);
-    displayChannelRef.current?.postMessage({ type: 'scroll', to });
-    return { ok: true, message: `${Math.round(to * 100)}%` };
+    displayChannelRef.current?.postMessage({ type: 'scroll', to, pane });
+    return { ok: true, message: positionReply(Math.round(to * 100), panes) };
   };
 
-  const scrollToSection = async (block: number): Promise<PanelResult> => {
+  const scrollToSection = async (block: number, pane = 0): Promise<PanelResult> => {
     if (isGuest()) return VIEW_ONLY;
     const live = remoteLiveSong();
     if (!live) return { ok: false, message: 'Nothing live to scroll' };
@@ -807,9 +822,22 @@ function SongsPanel({ onSongPingChange }: SongsPanelProps, ref: ForwardedRef<Son
     // can't jump the display to a block in the wrong place.
     const section = parseSections(live.music_ministry_lyrics || live.display_lyrics).find((s) => s.block === block);
     if (!section) return { ok: false, message: 'Section not in the live song' };
-    displayChannelRef.current?.postMessage({ type: 'scroll', block });
+    displayChannelRef.current?.postMessage({ type: 'scroll', block, pane });
     setLiveSectionBlock(block);
     return { ok: true, message: section.name };
+  };
+
+  // Phones split 1 ↔ 2 panes (the display window itself can add more).
+  const split = async (action: 'add' | 'remove'): Promise<PanelResult> => {
+    if (isGuest()) return VIEW_ONLY;
+    const songId = remoteLiveSong()?.id;
+    if (!songId) return { ok: false, message: 'Nothing live to split' };
+    const panes = displayPaneCount(songId);
+    if (action === 'add' && panes >= 2) return { ok: true, message: `Already split · ${panes} panes` };
+    if (action === 'remove' && panes <= 1) return { ok: true, message: 'Not split · 1 pane' };
+    displayChannelRef.current?.postMessage({ type: 'split', action });
+    const next = action === 'add' ? panes + 1 : panes - 1;
+    return { ok: true, message: `${action === 'add' ? 'Split' : 'Unsplit'} · ${next} ${next === 1 ? 'pane' : 'panes'}` };
   };
 
   const refreshQueue = () => {
@@ -824,7 +852,7 @@ function SongsPanel({ onSongPingChange }: SongsPanelProps, ref: ForwardedRef<Son
   // Latest-ref delegation: the handle is created once but always calls the
   // current render's closures (fresh songs, zoomLevel, liveSong).
   const apiRef = useRef<SongsPanelHandle>(null!);
-  apiRef.current = { sendSongLive, queueStep, clearLive, queueAdd, queueRemove, zoom, scroll, scrollTo, scrollToSection, refreshQueue, republishLive };
+  apiRef.current = { sendSongLive, queueStep, clearLive, queueAdd, queueRemove, zoom, scroll, scrollTo, scrollToSection, split, refreshQueue, republishLive };
   useImperativeHandle(ref, () => ({
     sendSongLive: (id) => apiRef.current.sendSongLive(id),
     queueStep: (d) => apiRef.current.queueStep(d),
@@ -832,9 +860,10 @@ function SongsPanel({ onSongPingChange }: SongsPanelProps, ref: ForwardedRef<Son
     queueAdd: (id) => apiRef.current.queueAdd(id),
     queueRemove: (id) => apiRef.current.queueRemove(id),
     zoom: (a) => apiRef.current.zoom(a),
-    scroll: (d, a) => apiRef.current.scroll(d, a),
-    scrollTo: (r) => apiRef.current.scrollTo(r),
-    scrollToSection: (b) => apiRef.current.scrollToSection(b),
+    scroll: (d, a, p) => apiRef.current.scroll(d, a, p),
+    scrollTo: (r, p) => apiRef.current.scrollTo(r, p),
+    scrollToSection: (b, p) => apiRef.current.scrollToSection(b, p),
+    split: (a) => apiRef.current.split(a),
     refreshQueue: () => apiRef.current.refreshQueue(),
     republishLive: () => apiRef.current.republishLive(),
   }), []);

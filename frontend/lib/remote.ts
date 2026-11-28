@@ -10,7 +10,7 @@ export type RemoteCommandType =
   | 'song.live' | 'song.next' | 'song.prev' | 'song.clear'
   | 'queue.add' | 'queue.remove'
   | 'bible.send' | 'bible.step' | 'bible.clear'
-  | 'display.scroll' | 'display.zoom';
+  | 'display.scroll' | 'display.zoom' | 'display.split';
 
 export interface RemoteCommand { seq: number; id: string; type: RemoteCommandType; args: any; age_ms: number; from: string }
 export interface RemotePair { id: number; label: string; username: string; role: string; created_at: string; last_seen_at: string }

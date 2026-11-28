@@ -12,8 +12,10 @@ interface SplitLyricsViewProps {
   songId?: string;
   /** Remote scroll (phone controller); a new `seq` triggers one scroll. */
   scrollCommand?: ScrollCommand;
-  /** Section to shade (first block of a lib/sections section), or null. */
-  highlightBlock?: number | null;
+  /** Section to shade — first block of a lib/sections section, in one pane. */
+  highlight?: { pane: number; block: number } | null;
+  /** Phone split-screen request; a new `seq` adds a pane / removes the bottom one. */
+  splitCommand?: { seq: number; action: 'add' | 'remove' };
 }
 
 /** Either a relative step (`dir` + `amount`, older phones) or an absolute
@@ -25,6 +27,8 @@ export interface ScrollCommand {
   to?: number;
   /** Section jump: lyric block index (lib/sections) to bring near the top. */
   block?: number;
+  /** Split-screen pane to act on (0 = top). */
+  pane?: number;
 }
 
 /** Lines of the previous section left visible above a jumped-to section. */
@@ -58,57 +62,72 @@ function loadLayout(songId?: string): Pane[] {
   }
 }
 
-export default function SplitLyricsView({ lyrics, zoomLevel, language, textAlign = 'center', songId, scrollCommand, highlightBlock = null }: SplitLyricsViewProps) {
+export default function SplitLyricsView({ lyrics, zoomLevel, language, textAlign = 'center', songId, scrollCommand, highlight = null, splitCommand }: SplitLyricsViewProps) {
   const [panes, setPanes] = useState<Pane[]>(() => loadLayout(songId));
   const [draggingIndex, setDraggingIndex] = useState<number | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
-  // Blank space after pane 0's lyrics, grown only by section jumps (see below).
-  const tailRef = useRef<HTMLDivElement>(null);
+  // Blank space after each pane's lyrics, grown only by section jumps (below).
+  const tailRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const resetTails = () => tailRefs.current.forEach((t) => { if (t) t.style.height = '0px'; });
+  // Read by the remote-scroll effect (which only re-runs on new commands).
+  const paneCountRef = useRef(1);
+  paneCountRef.current = panes.length;
   const songKeyRef = useRef<string | undefined>(songId);
 
   // Per-song scroll memory: each song reopens on the section it was left on
   // (and a song opened for the first time starts at the top).
   const scrollMemory = useScrollMemory(songId ? `display-scroll:${songId}` : undefined);
 
-  // Remote scroll (phone controller): moves the TOP pane only (decision: pane 0).
+  // Remote scroll (phone controller), aimed at one pane (0 = top) so a split
+  // screen's panes are steered independently.
   // Seeded with the current seq so a remount never replays an old command.
   const lastScrollSeq = useRef(scrollCommand?.seq ?? 0);
   useEffect(() => {
     if (!scrollCommand || scrollCommand.seq === lastScrollSeq.current) return;
     lastScrollSeq.current = scrollCommand.seq;
+    const p = Math.min(Math.max(0, scrollCommand.pane ?? 0), paneCountRef.current - 1);
+    const paneEl = containerRef.current?.querySelector<HTMLElement>(`[data-pane-index="${p}"]`);
+    const tail = tailRefs.current[p];
     if (typeof scrollCommand.block === 'number') {
       // Section jump: put the section SECTION_CONTEXT_LINES lines below the top
       // of the pane (not flush), so the audience keeps a little context.
-      const pane = containerRef.current?.querySelector<HTMLElement>('[data-pane-index="0"]');
-      const blk = pane?.querySelector<HTMLElement>(`[data-block="${scrollCommand.block}"]`);
-      if (!pane || !blk) return;
+      const blk = paneEl?.querySelector<HTMLElement>(`[data-block="${scrollCommand.block}"]`);
+      if (!paneEl || !blk) return;
       const cs = getComputedStyle(blk);
       const lh = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.6 || 0;
-      const offset = pane.scrollTop + blk.getBoundingClientRect().top - pane.getBoundingClientRect().top;
+      const offset = paneEl.scrollTop + blk.getBoundingClientRect().top - paneEl.getBoundingClientRect().top;
       const want = Math.max(0, offset - SECTION_CONTEXT_LINES * lh);
       // The last sections can't reach the top when the lyrics run out: grow a
       // blank tail just enough that they can (like ProPresenter's empty end).
-      const tail = tailRef.current;
-      let max = pane.scrollHeight - pane.clientHeight;
+      let max = paneEl.scrollHeight - paneEl.clientHeight;
       if (tail && want > max) {
         tail.style.height = `${Math.ceil((parseFloat(tail.style.height) || 0) + want - max)}px`;
-        max = pane.scrollHeight - pane.clientHeight;
+        max = paneEl.scrollHeight - paneEl.clientHeight;
       }
-      if (max > 0) scrollMemory.scrollPaneTo(0, want / max);
+      if (max > 0) scrollMemory.scrollPaneTo(p, want / max);
       return;
     }
-    // Free scrolling maps 0–100% onto the lyrics alone, so drop any jump tail.
-    if (tailRef.current) tailRef.current.style.height = '0px';
+    // Free scrolling maps 0–100% onto the lyrics alone, so drop that pane's tail.
+    if (tail) tail.style.height = '0px';
     if (typeof scrollCommand.to === 'number') {
-      scrollMemory.scrollPaneTo(0, scrollCommand.to);
+      scrollMemory.scrollPaneTo(p, scrollCommand.to);
       return;
     }
     if (!scrollCommand.dir) return;
-    const el = containerRef.current?.querySelector<HTMLElement>('[data-pane-index="0"]');
-    const h = el?.clientHeight ?? 0;
+    const h = paneEl?.clientHeight ?? 0;
     const frac = scrollCommand.amount === 'page' ? 0.8 : 0.25;
-    scrollMemory.scrollPane(0, scrollCommand.dir * frac * h);
+    scrollMemory.scrollPane(p, scrollCommand.dir * frac * h);
   }, [scrollCommand, scrollMemory]);
+
+  // Phone split-screen: add a pane, or remove the bottom one.
+  const lastSplitSeq = useRef(splitCommand?.seq ?? 0);
+  useEffect(() => {
+    if (!splitCommand || splitCommand.seq === lastSplitSeq.current) return;
+    lastSplitSeq.current = splitCommand.seq;
+    if (splitCommand.action === 'add') addSplit();
+    else removeSplit(panes.length - 1);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [splitCommand]);
 
   // Song changed: restore that song's saved layout, or reset to a single pane.
   // A layout effect so the swap happens in the same pre-paint commit as the new
@@ -117,7 +136,7 @@ export default function SplitLyricsView({ lyrics, zoomLevel, language, textAlign
   useIsomorphicLayoutEffect(() => {
     if (songKeyRef.current === songId) return;
     songKeyRef.current = songId;
-    if (tailRef.current) tailRef.current.style.height = '0px';
+    resetTails();
     setPanes(loadLayout(songId));
   }, [songId]);
 
@@ -270,7 +289,7 @@ export default function SplitLyricsView({ lyrics, zoomLevel, language, textAlign
 
   const spacing = useLyricSpacing();
   const indic = ['malayalam', 'hindi', 'tamil', 'telugu', 'kannada'].includes((language || '').toLowerCase());
-  const renderLyrics = () => (
+  const renderLyrics = (paneIndex: number) => (
     // Responsive base font size lives on the wrapper; zoom is applied as an em
     // multiplier on the <pre> so larger text re-wraps within the frame width
     // instead of overflowing (which a CSS transform: scale would cause).
@@ -283,7 +302,7 @@ export default function SplitLyricsView({ lyrics, zoomLevel, language, textAlign
           text={lyrics}
           lineHeight={indic ? spacing.line + INDIC_EXTRA : spacing.line}
           paragraphSpacing={spacing.paragraph}
-          highlightBlock={highlightBlock}
+          highlightBlock={highlight && highlight.pane === paneIndex ? highlight.block : null}
         />
       </pre>
     </div>
@@ -337,9 +356,9 @@ export default function SplitLyricsView({ lyrics, zoomLevel, language, textAlign
             style={{ height: `${pane.heightPercent}%` }}
           >
             <div className="p-4 sm:p-6 md:p-8 lg:p-12">
-              {renderLyrics()}
+              {renderLyrics(index)}
             </div>
-            {index === 0 && <div ref={tailRef} aria-hidden style={{ height: 0 }} />}
+            <div ref={(el) => { tailRefs.current[index] = el; }} aria-hidden style={{ height: 0 }} />
             
             {/* Individual pane remove button (shows on hover, only if more than 1 pane) */}
             {panes.length > 1 && (

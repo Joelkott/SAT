@@ -70,6 +70,7 @@ const LABELS: Record<RemoteCommandType, string> = {
   'bible.clear': 'Clear scripture',
   'display.scroll': 'Scroll',
   'display.zoom': 'Zoom',
+  'display.split': 'Split screen',
 };
 
 const INITIAL_STATE: RemoteControlState = {
@@ -189,13 +190,19 @@ export function useRemoteControl(opts: UseRemoteControlOptions): RemoteControl {
       case 'bible.clear':
         if (!bible) return { ok: false, message: 'Not ready' };
         return bible.clear();
-      case 'display.scroll':
+      case 'display.scroll': {
         if (!songs) return { ok: false, message: 'Not ready' };
+        // Which split-screen pane (0 = top); older phones send none.
+        const pane = Number.isInteger(args.pane) && (args.pane as number) >= 0 && (args.pane as number) < 8 ? (args.pane as number) : 0;
         // Scrubber: absolute `to` (0–1), or `query` to read the position.
-        if (args.query === true) return songs.scrollTo(null);
-        if (Number.isInteger(args.block) && (args.block as number) >= 0) return songs.scrollToSection(args.block as number);
-        if (typeof args.to === 'number' && Number.isFinite(args.to)) return songs.scrollTo(args.to);
-        return songs.scroll(args.dir === -1 ? -1 : 1, args.amount === 'page' ? 'page' : 'step');
+        if (args.query === true) return songs.scrollTo(null, pane);
+        if (Number.isInteger(args.block) && (args.block as number) >= 0) return songs.scrollToSection(args.block as number, pane);
+        if (typeof args.to === 'number' && Number.isFinite(args.to)) return songs.scrollTo(args.to, pane);
+        return songs.scroll(args.dir === -1 ? -1 : 1, args.amount === 'page' ? 'page' : 'step', pane);
+      }
+      case 'display.split':
+        if (!songs) return { ok: false, message: 'Not ready' };
+        return songs.split(args.action === 'remove' ? 'remove' : 'add');
       case 'display.zoom':
         if (!songs) return { ok: false, message: 'Not ready' };
         return songs.zoom({
@@ -270,6 +277,7 @@ export function useRemoteControl(opts: UseRemoteControlOptions): RemoteControl {
               remember(cmd.id);
               // A position query (phone opening/switching song) changes nothing on screen.
               const isQuery = cmd.type === 'display.scroll' && (cmd.args as any)?.query === true;
+              // (queries change nothing on screen, so no toast)
               if (!isQuery) showToast(cmd, res);
             }
             await remoteApi.ack(controlIdRef.current, leaseRef.current, cmd.seq, res.ok, res.message).catch(() => {});
