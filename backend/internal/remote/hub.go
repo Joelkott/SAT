@@ -136,9 +136,33 @@ type LiveSource struct {
 	Username string `json:"username"`
 }
 
+// LiveBibleColumn is one translation's share of the scripture on screen,
+// trimmed for status display on phones (not for rendering the output).
+type LiveBibleColumn struct {
+	Abbreviation string `json:"abbreviation"`
+	Reference    string `json:"reference"`
+	Text         string `json:"text"`
+}
+
+// LiveBible is the scripture on screen (or recently on screen, in history).
+type LiveBible struct {
+	Reference string            `json:"reference"`
+	Target    string            `json:"target"` // "display" | "wall"
+	Columns   []LiveBibleColumn `json:"columns"`
+	At        int64             `json:"at"` // unix ms it went on screen
+}
+
+// BibleHistoryMax is how many earlier passages phones are shown.
+const BibleHistoryMax = 8
+
 type LiveState struct {
-	Version      int64       `json:"version"`
-	Song         *LiveSong   `json:"song"`
+	Version int64     `json:"version"`
+	Song    *LiveSong `json:"song"`
+	// Scripture on screen now (nil = none) and the passages before it, newest
+	// first. Publishing these bumps Version but not UpdatedAt, which only
+	// tracks the live *song* (a control window re-publishes it after restarts).
+	Bible        *LiveBible  `json:"bible"`
+	BibleHistory []LiveBible `json:"bible_history"`
 	Cleared      bool        `json:"cleared"`
 	Source       *LiveSource `json:"source"`
 	UpdatedAt    int64       `json:"updated_at"` // unix ms of the last publish; 0 = none since boot
@@ -797,7 +821,61 @@ func (h *Hub) snapshotLocked() LiveState {
 		src := *s.Source
 		s.Source = &src
 	}
+	if s.Bible != nil {
+		b := copyBible(*s.Bible)
+		s.Bible = &b
+	}
+	hist := make([]LiveBible, len(s.BibleHistory))
+	for i, b := range s.BibleHistory {
+		hist[i] = copyBible(b)
+	}
+	s.BibleHistory = hist
 	return s
+}
+
+func copyBible(b LiveBible) LiveBible {
+	b.Columns = append([]LiveBibleColumn(nil), b.Columns...)
+	return b
+}
+
+// PublishBible records the scripture now on screen; nil = cleared. The
+// passage it replaces moves to the front of the history (one entry per
+// reference, newest first, capped at BibleHistoryMax).
+func (h *Hub) PublishBible(b *LiveBible) LiveState {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	prev := h.live.Bible
+	if b != nil {
+		nb := copyBible(*b)
+		nb.At = h.now().UnixMilli()
+		h.live.Bible = &nb
+	} else {
+		h.live.Bible = nil
+	}
+	if prev != nil && (b == nil || prev.Reference != b.Reference) {
+		hist := []LiveBible{*prev}
+		for _, e := range h.live.BibleHistory {
+			if e.Reference != prev.Reference && (b == nil || e.Reference != b.Reference) {
+				hist = append(hist, e)
+			}
+		}
+		if len(hist) > BibleHistoryMax {
+			hist = hist[:BibleHistoryMax]
+		}
+		h.live.BibleHistory = hist
+	} else if b != nil {
+		// Re-showing a passage that is in the history: it's current now.
+		hist := h.live.BibleHistory[:0:0]
+		for _, e := range h.live.BibleHistory {
+			if e.Reference != b.Reference {
+				hist = append(hist, e)
+			}
+		}
+		h.live.BibleHistory = hist
+	}
+	h.live.Version++
+	h.liveN.Bump()
+	return h.snapshotLocked()
 }
 
 // PublishLive records the song now live (last write wins). song==nil → cleared.

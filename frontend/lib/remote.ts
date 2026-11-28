@@ -22,7 +22,14 @@ export interface ClaimResponse { pair_token: string; control_label: string; capa
 export type CommandStatus = 'done' | 'error' | 'offline' | 'timeout';
 export interface CommandResult { status: CommandStatus; message?: string }
 export interface LiveSongInfo { id: string; title: string; language: string }
-export interface LiveSongState { version: number; song: LiveSongInfo | null; cleared: boolean; source: { role: string; username: string } | null; updated_at: number; queue_version: number }
+export interface LiveBibleColumn { abbreviation: string; reference: string; text: string }
+/** Scripture on screen (or earlier, in bible_history). target: which output. */
+export interface LiveBible { reference: string; target: 'display' | 'wall'; columns: LiveBibleColumn[] | null; at: number }
+export interface LiveSongState {
+  version: number; song: LiveSongInfo | null; cleared: boolean; source: { role: string; username: string } | null; updated_at: number; queue_version: number;
+  /** Scripture on screen now (null = none) and the passages before it, newest first. */
+  bible?: LiveBible | null; bible_history?: LiveBible[] | null;
+}
 export interface PanelResult { ok: boolean; message?: string }
 // Empty object ({}) when there is no fresh ping for this account.
 export interface SongPing { id?: string; song_id?: string; title?: string; from_role?: string; from_user?: string; created_at?: number }
@@ -168,6 +175,13 @@ export const liveSongApi = {
   ): Promise<LiveSongState> => {
     const response = await api.post<LiveSongState>('/live/song', body);
     return response.data;
+  },
+
+  /** Report the scripture now on screen (or cleared) so phones can show it. */
+  publishBible: async (
+    body: { reference: string; target: 'display' | 'wall'; columns: LiveBibleColumn[] } | { cleared: true }
+  ): Promise<void> => {
+    await api.post('/live/bible', body);
   },
 
   state: async (since: number, wait: number, signal?: AbortSignal): Promise<LiveSongState> => {

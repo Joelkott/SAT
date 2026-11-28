@@ -23,6 +23,10 @@ const (
 	maxWaitSeconds    = 20
 	maxSongIDLen      = 64
 	maxTitleRunes     = 300
+	maxBibleRefRunes  = 120
+	maxBibleAbbrRunes = 24
+	maxBibleTextRunes = 400
+	maxBibleColumns   = 4
 	maxLanguageLen    = 32
 	pairTokenHeader   = "X-Pair-Token"
 	msgRemoteError    = "Remote control error"
@@ -49,6 +53,7 @@ func NewHandler(h *Hub) *Handler { return &Handler{hub: h} }
 func Register(api fiber.Router, rh *Handler, nonGuest fiber.Handler) {
 	api.Get("/live/state", rh.LiveState)
 	api.Post("/live/song", nonGuest, rh.PublishLive)
+	api.Post("/live/bible", nonGuest, rh.PublishBible)
 	g := api.Group("/remote", nonGuest)
 	g.Post("/control/code", rh.IssueCode)
 	g.Delete("/control/code", rh.CancelCode)
@@ -327,6 +332,54 @@ func (rh *Handler) PublishLive(c *fiber.Ctx) error {
 	}
 	song := &LiveSong{ID: req.SongID, Title: req.Title, Language: req.Language}
 	return c.JSON(rh.hub.PublishLive(song, src))
+}
+
+// PublishBible handles POST /api/live/bible: the scripture a control window
+// just put on screen (or cleared), so phones can show it. Last write wins.
+func (rh *Handler) PublishBible(c *fiber.Ctx) error {
+	var req struct {
+		Reference string `json:"reference"`
+		Target    string `json:"target"`
+		Cleared   bool   `json:"cleared"`
+		Columns   []struct {
+			Abbreviation string `json:"abbreviation"`
+			Reference    string `json:"reference"`
+			Text         string `json:"text"`
+		} `json:"columns"`
+	}
+	if err := c.BodyParser(&req); err != nil {
+		return badRequest(c, msgBadRequestBody)
+	}
+	if req.Cleared {
+		return c.JSON(rh.hub.PublishBible(nil))
+	}
+	ref := strings.TrimSpace(req.Reference)
+	if ref == "" {
+		return badRequest(c, "reference is required")
+	}
+	if req.Target != "display" && req.Target != "wall" {
+		return badRequest(c, "target must be display or wall")
+	}
+	if utf8.RuneCountInString(ref) > maxBibleRefRunes || len(req.Columns) > maxBibleColumns {
+		return badRequest(c, "Live scripture fields are too long")
+	}
+	b := &LiveBible{Reference: ref, Target: req.Target}
+	for _, col := range req.Columns {
+		b.Columns = append(b.Columns, LiveBibleColumn{
+			Abbreviation: clipRunes(strings.TrimSpace(col.Abbreviation), maxBibleAbbrRunes),
+			Reference:    clipRunes(strings.TrimSpace(col.Reference), maxBibleRefRunes),
+			Text:         clipRunes(strings.TrimSpace(col.Text), maxBibleTextRunes),
+		})
+	}
+	return c.JSON(rh.hub.PublishBible(b))
+}
+
+// clipRunes cuts s to at most n runes, marking the cut with an ellipsis.
+func clipRunes(s string, n int) string {
+	if utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	return string([]rune(s)[:n-1]) + "…"
 }
 
 // LiveState handles GET /api/live/state — the viewer's long-poll. Open to every

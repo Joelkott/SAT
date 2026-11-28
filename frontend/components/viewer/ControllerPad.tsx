@@ -10,6 +10,7 @@ import {
   httpStatus,
   RemoteCapabilities,
   RemoteCommandType,
+  LiveBible,
 } from '@/lib/remote';
 import { BellIcon } from '@/components/icons';
 import ScrollScrubber from '@/components/viewer/ScrollScrubber';
@@ -24,9 +25,15 @@ interface ControllerPadProps {
   liveSongId?: string;
   queueVersion?: number;
   onUnpaired: () => void;
+  /** Songs | Bible — chosen in the top bar (ControllerMode). */
+  tab: RemoteTab;
+  /** Scripture on screen now, and the passages before it (newest first). */
+  liveBible?: LiveBible | null;
+  bibleHistory?: LiveBible[] | null;
 }
 
-type Tab = 'songs' | 'bible';
+export type RemoteTab = 'songs' | 'bible';
+type Tab = RemoteTab;
 
 interface Feedback {
   ok: boolean | null; // null = not confirmed
@@ -36,10 +43,18 @@ interface Feedback {
 const FEEDBACK_MS = 3000;
 const MAX_RESULTS = 20;
 const STEP_SEND_KEY = 'sat-remote-step-send';
-const TAB_KEY = 'sat-remote-tab';
 const SCROLL_MAX_IN_FLIGHT = 3;
 const SCROLL_MODE_KEY = 'sat-remote-scroll-mode';
 type ScrollMode = 'scroll' | 'sections';
+
+function timeAgo(at: number, now: number): string {
+  const s = Math.max(0, Math.round((now - at) / 1000));
+  if (s < 45) return 'just now';
+  const m = Math.round(s / 60);
+  if (m < 60) return `${m} min ago`;
+  const h = Math.round(m / 60);
+  return `${h} h ago`;
+}
 
 // Colour-codes section buttons by kind, like ProPresenter groups.
 function sectionTone(short: string): string {
@@ -73,9 +88,11 @@ export default function ControllerPad({
   liveSongId,
   queueVersion,
   onUnpaired,
+  tab,
+  liveBible = null,
+  bibleHistory = null,
 }: ControllerPadProps) {
   const showBible = capabilities.display || capabilities.wall;
-  const [tab, setTab] = useState<Tab>('songs');
   const [pending, setPending] = useState<Record<string, number>>({});
   const [feedback, setFeedback] = useState<Feedback | null>(null);
   const feedbackTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -97,20 +114,21 @@ export default function ControllerPad({
 
   // Bible
   const [reference, setReference] = useState('');
+  const referenceInputRef = useRef<HTMLInputElement>(null);
+  // Re-render every 30s so "2 min ago" stays true.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 30000);
+    return () => clearInterval(id);
+  }, []);
   const [stepSend, setStepSend] = useState(true);
 
   useEffect(() => {
     setStepSend(localStorage.getItem(STEP_SEND_KEY) !== '0');
-    const t = localStorage.getItem(TAB_KEY);
-    if (t === 'bible' || t === 'songs') setTab(t);
   }, []);
 
   useEffect(() => () => { if (feedbackTimer.current) clearTimeout(feedbackTimer.current); }, []);
 
-  const handleTab = (t: Tab) => {
-    setTab(t);
-    try { localStorage.setItem(TAB_KEY, t); } catch {}
-  };
 
   const toggleStepSend = () => {
     setStepSend((v) => {
@@ -411,21 +429,6 @@ export default function ControllerPad({
 
   return (
     <div ref={rootRef} style={{ paddingBottom: 'calc(7rem + env(safe-area-inset-bottom))' }}>
-      {/* Songs | Bible, with the minimal Sections/Scroll toggle beside it */}
-      {showBible && songsAvailable && (
-        <div className="flex items-center gap-2 mb-2">
-          <div className="flex-1 flex gap-1 p-1 rounded-xl bg-surface-sunken border border-edge">
-            <button type="button" className={tabBtn(activeTab === 'songs')} onClick={() => handleTab('songs')} aria-pressed={activeTab === 'songs'}>
-              Songs
-            </button>
-            <button type="button" className={tabBtn(activeTab === 'bible')} onClick={() => handleTab('bible')} aria-pressed={activeTab === 'bible'}>
-              Bible
-            </button>
-          </div>
-          {activeTab === 'songs' && modeToggle}
-        </div>
-      )}
-
       {activeTab === 'songs' ? (
         <div className="space-y-2">
           {/* Live song + song list + clear in one row, so the controls below
@@ -436,7 +439,7 @@ export default function ControllerPad({
                 <div className="text-xs text-ink-mute">Live</div>
                 <div className="truncate font-semibold">{liveTitle || 'Nothing live'}</div>
               </div>
-              {!showBible && modeToggle}
+              {modeToggle}
               <button
                 type="button"
                 className="shrink-0 min-h-12 px-4 rounded-xl border border-edge bg-surface-raised text-ink font-semibold cursor-pointer active:bg-surface-hover"
@@ -528,9 +531,34 @@ export default function ControllerPad({
         </div>
       ) : (
         <div className="space-y-3">
-          <div className="text-sm text-ink-mute px-1">
-            Sends to the {capabilities.wall && !capabilities.display ? 'LED wall' : 'display'}
-          </div>
+          {/* What's on screen now — the Bible counterpart of the songs' Live line */}
+          <section aria-label="Scripture on screen" className="rounded-2xl border border-edge bg-surface-raised overflow-hidden">
+            <div className="flex items-center gap-2 px-3 pt-2.5">
+              <span className={`w-2 h-2 rounded-full ${liveBible ? 'bg-live animate-pulse' : 'bg-edge-strong'}`} aria-hidden />
+              <span className="text-xs font-semibold uppercase tracking-wider text-ink-mute">
+                {liveBible ? `On screen · ${liveBible.target === 'wall' ? 'LED wall' : 'Display'}` : 'Nothing on screen'}
+              </span>
+              {liveBible && <span className="ml-auto text-xs text-ink-mute tabular-nums">{timeAgo(liveBible.at, now)}</span>}
+            </div>
+            {liveBible ? (
+              <div className="px-3 pb-3 pt-1">
+                <div className="text-lg font-bold">{liveBible.reference}</div>
+                <div className="mt-1.5 space-y-1.5">
+                  {(liveBible.columns || []).map((c, i) => (
+                    <p key={i} className="text-sm text-ink-dim leading-snug line-clamp-3">
+                      <span className="mr-1.5 text-[11px] font-bold text-accent-hover">{c.abbreviation}</span>
+                      {c.text}
+                    </p>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <p className="px-3 pb-3 pt-1 text-sm text-ink-mute">
+                Send a reference below — it will show here.
+              </p>
+            )}
+          </section>
+
           <form onSubmit={handleSendReference} className="flex gap-2">
             <input
               type="text"
@@ -541,6 +569,7 @@ export default function ControllerPad({
               autoCapitalize="words"
               autoCorrect="off"
               aria-label="Bible reference"
+              ref={referenceInputRef}
               className="flex-1 min-w-0 h-14 px-3 bg-surface-input text-ink border border-edge rounded-xl focus:border-accent focus:outline-none text-base"
             />
             <button
@@ -560,6 +589,34 @@ export default function ControllerPad({
               Clear scripture
             </button>
           </div>
+
+          {/* Earlier passages, newest first: context for what was just read.
+              Tapping one puts it in the box above (it does not send by itself). */}
+          {bibleHistory && bibleHistory.length > 0 && (
+            <section aria-label="Earlier scripture">
+              <h3 className="px-1 mb-1.5 text-xs font-semibold uppercase tracking-wider text-ink-mute">Earlier</h3>
+              <ul className="rounded-2xl border border-edge divide-y divide-edge overflow-hidden">
+                {bibleHistory.map((b, i) => (
+                  <li key={`${b.reference}-${b.at}-${i}`}>
+                    <button
+                      type="button"
+                      onClick={() => { setReference(b.reference); referenceInputRef.current?.focus(); }}
+                      className="w-full min-h-14 px-3 py-2 text-left bg-surface-raised active:bg-surface-hover cursor-pointer"
+                      aria-label={`${b.reference}, shown ${timeAgo(b.at, now)}. Put it in the reference box`}
+                    >
+                      <span className="flex items-baseline gap-2">
+                        <span className="font-semibold truncate">{b.reference}</span>
+                        <span className="ml-auto shrink-0 text-xs text-ink-mute tabular-nums">{timeAgo(b.at, now)}</span>
+                      </span>
+                      {b.columns?.[0]?.text && (
+                        <span className="block text-xs text-ink-mute truncate mt-0.5">{b.columns[0].text}</span>
+                      )}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
         </div>
       )}
 

@@ -2,7 +2,7 @@
 
 import { ReactNode, useEffect, useState } from 'react';
 import PairForm from '@/components/viewer/PairForm';
-import ControllerPad from '@/components/viewer/ControllerPad';
+import ControllerPad, { type RemoteTab } from '@/components/viewer/ControllerPad';
 import {
   remoteApi,
   liveSongApi,
@@ -15,6 +15,7 @@ import {
 import { isGuest } from '@/lib/role';
 
 const STATUS_INTERVAL_MS = 5000;
+const TAB_KEY = 'sat-remote-tab';
 
 const sleep = (ms: number, signal: AbortSignal) =>
   new Promise<void>((resolve) => {
@@ -32,6 +33,18 @@ export default function ControllerMode({ settingsButton }: { settingsButton: Rea
   const [notice, setNotice] = useState('');
   const [live, setLive] = useState<LiveSongState | null>(null);
   const [showPairInfo, setShowPairInfo] = useState(false);
+  // Songs | Bible lives in the top bar; remembered per phone.
+  const [tab, setTab] = useState<RemoteTab>('songs');
+  useEffect(() => {
+    try {
+      const t = localStorage.getItem(TAB_KEY);
+      if (t === 'bible' || t === 'songs') setTab(t);
+    } catch {}
+  }, []);
+  const chooseTab = (t: RemoteTab) => {
+    setTab(t);
+    try { localStorage.setItem(TAB_KEY, t); } catch {}
+  };
 
   // ===== Initial state (client only) =====
   useEffect(() => {
@@ -127,14 +140,14 @@ export default function ControllerMode({ settingsButton }: { settingsButton: Rea
 
   if (!ready || guest) return null;
 
-  // Slim top bar; when paired it carries a small status chip that opens the
-  // pairing details (instead of a big card in the page).
-  const header = (chip?: ReactNode) => (
+  // Slim top bar; when paired it carries the Songs | Bible switch and a small
+  // status chip that opens the pairing details.
+  const header = (chip?: ReactNode, tabs?: ReactNode) => (
     <div
-      className="sticky z-30 h-11 px-4 flex items-center gap-2 bg-black/95 border-b border-edge"
+      className="sticky z-30 h-12 px-3 flex items-center gap-2 bg-black/95 border-b border-edge"
       style={{ top: 'env(safe-area-inset-top)' }}
     >
-      <span className="font-semibold">Controller</span>
+      {tabs ?? <span className="font-semibold px-1">Controller</span>}
       <span className="flex-1" />
       {chip}
       {settingsButton}
@@ -164,6 +177,22 @@ export default function ControllerMode({ settingsButton }: { settingsButton: Rea
   const online = !!status?.control_online;
   const liveSong = live && !live.cleared ? live.song : null;
   const capabilities = status?.capabilities ?? { songs: true, display: false, wall: false };
+  const bibleAvailable = capabilities.display || capabilities.wall;
+  const activeTab: RemoteTab = tab === 'bible' && bibleAvailable ? 'bible' : 'songs';
+  const tabBtn = (active: boolean) =>
+    `h-8 px-3 rounded-md text-sm font-semibold cursor-pointer transition-colors duration-150 ${
+      active ? 'bg-accent-deep text-on-accent' : 'text-ink-mute hover:text-ink'
+    }`;
+  const tabs = bibleAvailable && capabilities.songs ? (
+    <div className="flex gap-0.5 p-0.5 rounded-lg bg-surface-sunken border border-edge" role="group" aria-label="Songs or Bible">
+      <button type="button" className={tabBtn(activeTab === 'songs')} onClick={() => chooseTab('songs')} aria-pressed={activeTab === 'songs'}>
+        Songs
+      </button>
+      <button type="button" className={tabBtn(activeTab === 'bible')} onClick={() => chooseTab('bible')} aria-pressed={activeTab === 'bible'}>
+        Bible
+      </button>
+    </div>
+  ) : undefined;
 
   const handleUnpair = () => {
     remoteApi.unpair(token).catch(() => {});
@@ -184,7 +213,7 @@ export default function ControllerMode({ settingsButton }: { settingsButton: Rea
 
   return (
     <div>
-      {header(chip)}
+      {header(chip, tabs)}
       {status && !online && (
         <div className="bg-warn/15 text-warn text-xs px-4 py-1 text-center" role="status">
           Control window offline — commands are paused
@@ -199,6 +228,9 @@ export default function ControllerMode({ settingsButton }: { settingsButton: Rea
         liveSongId={liveSong?.id}
         queueVersion={live?.queue_version}
         onUnpaired={() => handleUnpaired('This phone was unpaired.')}
+        tab={activeTab}
+        liveBible={live?.bible ?? null}
+        bibleHistory={live?.bible_history ?? null}
       />
       </div>
 

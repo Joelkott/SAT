@@ -10,7 +10,9 @@ import {
   OutputConfig,
   WallLayout,
   WallPreset,
+  LiveScriptureColumn,
 } from '@/lib/api';
+import { liveSongApi } from '@/lib/remote';
 import TranslationSelector from '@/components/bible/TranslationSelector';
 import BookList from '@/components/bible/BookList';
 import ChapterGrid from '@/components/bible/ChapterGrid';
@@ -165,25 +167,23 @@ function BiblePanel(_props: {}, ref: React.ForwardedRef<BiblePanelHandle>) {
         if (cancelled) return;
         setTranslations(data);
 
-        // Restore persisted columns if they still exist in the catalog.
-        let initial: string[] = [];
+        // Every load starts with KJV + Malayalam OV as the first two columns
+        // (the church's primaries). Any extra columns the operator added last
+        // time are kept after them, up to the 4-column limit.
+        const kjv = data.find((t) => t.id === 'local-kjv');
+        const mov =
+          data.find((t) => t.id === 'local-mal-ov') ||
+          data.find((t) => t.language?.id === 'mal');
+        let initial = [kjv?.id, mov?.id].filter(Boolean) as string[];
         try {
           const saved = JSON.parse(localStorage.getItem('bible-columns') || '[]');
-          if (Array.isArray(saved) && saved.length > 0) {
-            initial = normalizeBibleIds(saved.filter((id: unknown) => typeof id === 'string'))
-              .filter((id) => data.some((t) => t.id === id));
+          if (Array.isArray(saved)) {
+            const extras = normalizeBibleIds(saved.filter((id: unknown) => typeof id === 'string'))
+              .filter((id) => data.some((t) => t.id === id) && !initial.includes(id));
+            initial = [...initial, ...extras].slice(0, 4);
           }
         } catch {}
-
-        if (initial.length === 0) {
-          // Fall back to KJV + Malayalam OV defaults.
-          const kjv = data.find((t) => t.id === 'local-kjv');
-          const mov =
-            data.find((t) => t.id === 'local-mal-ov') ||
-            data.find((t) => t.language?.id === 'mal');
-          initial = [kjv?.id, mov?.id].filter(Boolean) as string[];
-          if (initial.length === 0 && data.length > 0) initial.push(data[0].id);
-        }
+        if (initial.length === 0 && data.length > 0) initial.push(data[0].id);
         setSelectedBibleIds(initial);
       } catch (err) {
         if (cancelled) return;
@@ -1081,6 +1081,24 @@ function BiblePanel(_props: {}, ref: React.ForwardedRef<BiblePanelHandle>) {
     });
   }, [selectedChapter, selection]);
 
+  // Tell phones what's on screen (best effort; never blocks or fails a send).
+  const reportBible = (target: 'display' | 'wall', columns: LiveScriptureColumn[] | null) => {
+    const body = columns && columns[0]
+      ? {
+          reference: columns[0].reference,
+          target,
+          // One translation fills both sides when only one is chosen: list it once.
+          columns: columns.filter((c, i) => columns.findIndex((x) => x.abbreviation === c.abbreviation) === i).map((c) => ({
+            abbreviation: c.abbreviation,
+            reference: c.reference,
+            // "[16] For God…" → "16 For God…" for a plain status line.
+            text: (c.content || '').replace(/\[(\d+)\]\s*/g, '$1 ').replace(/\s+/g, ' ').trim().slice(0, 400),
+          })),
+        }
+      : ({ cleared: true } as const);
+    liveSongApi.publishBible(body).catch((err) => console.warn('Live scripture publish failed:', err?.response?.status || err?.message));
+  };
+
   const handleSendToWall = useCallback(async (): Promise<SendOutcome> => {
     if (isGuest() || !selectedChapter) return { ok: false, message: 'Nothing to send' };
     if (!chapterReady || isSearchInFlight()) {
@@ -1103,6 +1121,7 @@ function BiblePanel(_props: {}, ref: React.ForwardedRef<BiblePanelHandle>) {
       await liveApi.setScripture(columns);
       lastWallKeyRef.current = currentPassage ? wallKey(currentPassage, selectedBibleIds) : null;
       displayChannelRef.current?.postMessage({ type: 'scripture', columns });
+      reportBible('wall', columns);
       if (role === 'media' && columns[0] && !isMirrorSend) {
         liveApi.setSuggestion(columns[0].reference, 'media', undefined, currentPassage ?? undefined).catch(() => {});
       }
@@ -1130,6 +1149,7 @@ function BiblePanel(_props: {}, ref: React.ForwardedRef<BiblePanelHandle>) {
       return { ok: false, message: 'Nothing to send — no text in the chosen translations' };
     }
     displayChannelRef.current?.postMessage({ type: 'scripture', columns });
+    reportBible('display', columns);
     if (role === 'worship' && columns[0]) {
       liveApi.setSuggestion(columns[0].reference, 'worship', selectedBibleIds, currentPassage ?? undefined).catch(() => {});
     }
@@ -1211,6 +1231,7 @@ function BiblePanel(_props: {}, ref: React.ForwardedRef<BiblePanelHandle>) {
     dropPending('Cleared');
     lastWallKeyRef.current = null;
     displayChannelRef.current?.postMessage({ type: 'scripture-clear' });
+    reportBible('display', null);
     try {
       await liveApi.clearScripture();
       setWallState('idle');
