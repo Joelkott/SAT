@@ -70,6 +70,10 @@ const btnSmallGrid =
 const btnZoomSmall =
   'min-h-10 rounded-lg border border-edge bg-surface-raised text-ink-dim text-sm font-medium cursor-pointer active:bg-surface-hover disabled:opacity-40 disabled:cursor-default';
 const SCRUB_MIN_PX = 160; // below this the page scrolls instead (tiny screens)
+// Prev / Next song: a small label over the song it goes to, one line with
+// "…" (≈20 characters), so the fixed bar keeps a steady height.
+const btnStep =
+  'flex-1 min-w-0 min-h-16 px-3 py-1.5 rounded-2xl border border-edge-strong bg-surface-raised text-ink text-left cursor-pointer active:bg-surface-hover disabled:opacity-40 disabled:cursor-default';
 const btnPrimary =
   'flex-1 min-h-16 rounded-2xl border border-edge-strong bg-surface-raised text-ink text-xl font-bold cursor-pointer active:bg-surface-hover disabled:opacity-40 disabled:cursor-default';
 const btnDanger =
@@ -276,6 +280,17 @@ export default function ControllerPad({
   // Scroll mode: size the scrubber to the space left on screen (below the
   // controls above it, above the zoom row and the fixed Prev/Next bar).
   const rootRef = useRef<HTMLDivElement>(null);
+  // The fixed Prev/Next bar grows when a song name needs two lines; reserve
+  // exactly its height so nothing (e.g. the zoom row) hides behind it.
+  const barRef = useRef<HTMLDivElement>(null);
+  const [barH, setBarH] = useState(0);
+  useEffect(() => {
+    const el = barRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => setBarH(Math.ceil(el.getBoundingClientRect().height)));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   const scrubWrapRef = useRef<HTMLDivElement>(null);
   const [scrubHeight, setScrubHeight] = useState<number | null>(null);
   const showScrubber = capabilities.display && !!liveSongId && scrollMode === 'scroll' && !(tab === 'bible' && showBible);
@@ -303,7 +318,7 @@ export default function ControllerPad({
       window.removeEventListener('resize', fit);
       window.visualViewport?.removeEventListener('resize', fit);
     };
-  }, [showScrubber]);
+  }, [showScrubber, barH, liveTitle]);
 
   const jumpToSection = async (sec: Section) => {
     hapticTick('medium');
@@ -346,6 +361,15 @@ export default function ControllerPad({
   useEffect(() => {
     if (capabilities.songs) loadQueue();
   }, [queueVersion, loadQueue, capabilities.songs]);
+
+  // What Prev / Next will put live — the same rule as the laptop's queueStep:
+  // the neighbours of the live song in the queue; if it isn't in the queue,
+  // Next starts at the top and Prev has nowhere to go.
+  const liveIdx = liveSongId ? queue.findIndex((q) => q.song_id === liveSongId) : -1;
+  const livePos = liveIdx >= 0 ? { index: liveIdx, total: queue.length } : null;
+  const prevItem = liveIdx > 0 ? queue[liveIdx - 1] : null;
+  const nextItem = liveIdx === -1 ? queue[0] ?? null : queue[liveIdx + 1] ?? null;
+  const itemTitle = (q: QueueItem | null) => q?.song?.title || (q ? 'Next song in queue' : '');
 
   // ===== Search (debounced) =====
   useEffect(() => {
@@ -428,28 +452,32 @@ export default function ControllerPad({
     feedback?.ok === true ? 'text-ok' : feedback?.ok === false ? 'text-danger' : 'text-ink-dim';
 
   return (
-    <div ref={rootRef} style={{ paddingBottom: 'calc(7rem + env(safe-area-inset-bottom))' }}>
+    <div ref={rootRef} style={{ paddingBottom: barH ? `${barH + 8}px` : 'calc(7rem + env(safe-area-inset-bottom))' }}>
       {activeTab === 'songs' ? (
         <div className="space-y-2">
-          {/* Live song + song list + clear in one row, so the controls below
-              get the screen. */}
+          {/* Live song gets its own full-width line (~30 characters before
+              "…"); the controls sit on the row below. */}
           {songsAvailable && (
-            <div className="flex items-center gap-2">
-              <div className="flex-1 min-w-0 px-1">
-                <div className="text-xs text-ink-mute">Live</div>
-                <div className="truncate font-semibold">{liveTitle || 'Nothing live'}</div>
+            <div className="space-y-2">
+              <div className="px-1" aria-live="polite">
+                <div className="text-xs text-ink-mute">
+                  Live{livePos ? ` · ${livePos.index + 1} of ${livePos.total} in queue` : ''}
+                </div>
+                <div className="text-lg font-semibold leading-snug truncate" title={liveTitle}>{liveTitle || 'Nothing live'}</div>
               </div>
-              {modeToggle}
-              <button
-                type="button"
-                className="shrink-0 min-h-12 px-4 rounded-xl border border-edge bg-surface-raised text-ink font-semibold cursor-pointer active:bg-surface-hover"
-                onClick={() => { setShowSongs(true); loadQueue(); }}
-              >
-                Song list
-              </button>
-              <button type="button" className={btnDanger} disabled={isBusy('song.clear')} onClick={() => setConfirmClear(true)}>
-                Clear
-              </button>
+              <div className="flex items-center gap-2">
+                {modeToggle}
+                <button
+                  type="button"
+                  className="flex-1 min-h-12 px-4 rounded-xl border border-edge bg-surface-raised text-ink font-semibold cursor-pointer active:bg-surface-hover"
+                  onClick={() => { setShowSongs(true); loadQueue(); }}
+                >
+                  Song list
+                </button>
+                <button type="button" className={btnDanger} disabled={isBusy('song.clear')} onClick={() => setConfirmClear(true)}>
+                  Clear
+                </button>
+              </div>
             </div>
           )}
 
@@ -621,17 +649,25 @@ export default function ControllerPad({
       )}
 
       {/* Primary Prev / Next — thumb zone, with the shared result line above */}
-      <div className="fixed inset-x-0 bottom-0 z-30 bg-black/95 border-t border-edge px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+      <div ref={barRef} className="fixed inset-x-0 bottom-0 z-30 bg-black/95 border-t border-edge px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
         <p className={`h-5 mb-1 text-sm truncate text-center ${feedbackColor}`} role="status">
           {feedback?.text ?? ''}
         </p>
         {activeTab === 'songs' ? (
           <div className="flex gap-2">
-            <button type="button" className={btnPrimary} disabled={!songsAvailable || isBusy('song.prev')} onClick={() => send('song.prev')}>
-              ‹ Prev
+            <button type="button" className={btnStep} disabled={!songsAvailable || !prevItem || isBusy('song.prev')} onClick={() => send('song.prev')}
+              aria-label={prevItem ? `Previous song: ${itemTitle(prevItem)}` : 'Previous song (none)'}>
+              <span className="block text-[11px] font-semibold uppercase tracking-wider text-ink-mute">‹ Prev</span>
+              <span className="block text-sm font-semibold leading-tight truncate">
+                {prevItem ? itemTitle(prevItem) : !liveSongId ? 'Nothing live' : liveIdx === -1 ? 'Live song not in queue' : 'Start of queue'}
+              </span>
             </button>
-            <button type="button" className={btnPrimary} disabled={!songsAvailable || isBusy('song.next')} onClick={() => send('song.next')}>
-              Next ›
+            <button type="button" className={`${btnStep} text-right`} disabled={!songsAvailable || !nextItem || isBusy('song.next')} onClick={() => send('song.next')}
+              aria-label={nextItem ? `Next song: ${itemTitle(nextItem)}` : 'Next song (none)'}>
+              <span className="block text-[11px] font-semibold uppercase tracking-wider text-ink-mute">Next ›</span>
+              <span className="block text-sm font-semibold leading-tight truncate">
+                {nextItem ? itemTitle(nextItem) : queue.length ? 'End of queue' : 'Queue is empty'}
+              </span>
             </button>
           </div>
         ) : (
