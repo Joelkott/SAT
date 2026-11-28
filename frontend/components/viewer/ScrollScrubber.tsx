@@ -15,7 +15,7 @@ interface ScrollScrubberProps {
 }
 
 const DETENTS = 20; // a light tick every 5% of travel
-const THUMB_HALF_PX = 36; // half of the thumb's h-[4.5rem]; matches the 2.25rem in its `top`
+const THUMB_HALF_PX = 28; // half of the thumb's h-14; matches the 1.75rem in its `top`
 const clamp01 = (n: number) => Math.min(1, Math.max(0, n));
 
 // A tall vertical track: touch anywhere to jump, drag to slide through the
@@ -113,7 +113,7 @@ export default function ScrollScrubber({ value, disabled, onScrub, onCommit, cla
         style={{ height: `${shown * 100}%` }}
       />
       {/* Tick lines every 10% across the width (bolder at start, middle, end) */}
-      <div className="absolute inset-x-6 flex flex-col justify-between pointer-events-none" style={{ top: '2.25rem', bottom: '2.25rem' }} aria-hidden>
+      <div className="absolute inset-x-6 flex flex-col justify-between pointer-events-none" style={{ top: '1.75rem', bottom: '1.75rem' }} aria-hidden>
         {Array.from({ length: 11 }, (_, i) => (
           <span key={i} className={`block h-px w-full ${i % 5 === 0 ? 'bg-edge-strong' : 'bg-edge opacity-70'}`} />
         ))}
@@ -122,10 +122,10 @@ export default function ScrollScrubber({ value, disabled, onScrub, onCommit, cla
       <span className="absolute left-4 bottom-2 text-[11px] font-semibold uppercase tracking-wider text-ink-mute pointer-events-none" aria-hidden>End</span>
       {/* Thumb */}
       <div
-        className={`absolute left-1/2 -translate-x-1/2 w-[min(70%,16rem)] h-[4.5rem] -translate-y-1/2 rounded-2xl flex items-center justify-center gap-3 text-xl font-bold tabular-nums shadow-lg shadow-black/40 pointer-events-none
+        className={`absolute left-1/2 -translate-x-1/2 w-[min(70%,16rem)] h-14 -translate-y-1/2 rounded-2xl flex items-center justify-center gap-3 text-xl font-bold tabular-nums shadow-lg shadow-black/40 pointer-events-none
           ${value === null ? 'bg-surface-raised text-ink-mute border border-edge' : 'bg-accent-deep text-on-accent'}
           ${dragging ? 'scale-[1.04]' : 'transition-[top,transform] duration-200'}`}
-        style={{ top: `calc(2.25rem + ${shown} * (100% - 4.5rem))` }}
+        style={{ top: `calc(1.75rem + ${shown} * (100% - 3.5rem))` }}
       >
         {/* Grip lines: reads as "drag me" */}
         <span className="flex flex-col gap-1" aria-hidden>

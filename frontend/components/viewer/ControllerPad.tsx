@@ -204,7 +204,8 @@ export default function ControllerPad({
 
   const handleScrub = useCallback((ratio: number) => {
     setActiveBlock(null);
-    const to = Math.round(ratio * 100) / 100; // 1% steps: plenty for lyrics, fewer duplicates
+    // 0.25% steps: fine enough for long songs, still drops duplicate moves.
+    const to = Math.round(ratio * 400) / 400;
     setScrubPos(to);
     scrubTarget.current = to;
     pumpScrub();
@@ -256,21 +257,24 @@ export default function ControllerPad({
 
   // Scroll mode: size the scrubber to the space left on screen (below the
   // controls above it, above the zoom row and the fixed Prev/Next bar).
+  const rootRef = useRef<HTMLDivElement>(null);
   const scrubWrapRef = useRef<HTMLDivElement>(null);
   const [scrubHeight, setScrubHeight] = useState<number | null>(null);
   const showScrubber = capabilities.display && !!liveSongId && scrollMode === 'scroll' && !(tab === 'bible' && showBible);
   useEffect(() => {
     if (!showScrubber) return;
     window.scrollTo(0, 0);
-    // Measure the real overflow and give it back from the scrubber, so every
-    // wrapper's padding and the fixed Prev/Next bar are accounted for.
+    // Measure where the page content really ends (this pad plus its wrapper's
+    // padding) and grow or shrink the scrubber by the difference, so it fills
+    // the screen exactly — no page scrolling, no dead space.
     const fit = () => {
       const el = scrubWrapRef.current;
-      if (!el) return;
+      const root = rootRef.current;
+      if (!el || !root) return;
       const vh = window.visualViewport?.height ?? window.innerHeight;
-      const excess = document.documentElement.scrollHeight - vh;
+      const contentBottom = (root.parentElement ?? root).getBoundingClientRect().bottom + window.scrollY;
       const cur = el.getBoundingClientRect().height;
-      const next = Math.max(SCRUB_MIN_PX, Math.floor(cur - excess));
+      const next = Math.max(SCRUB_MIN_PX, Math.floor(cur + (vh - contentBottom)));
       if (Math.abs(next - cur) >= 1) setScrubHeight(next);
     };
     const raf = requestAnimationFrame(fit);
@@ -358,6 +362,29 @@ export default function ControllerPad({
     send('bible.send', { reference: ref, target: 'auto' });
   };
 
+  // Minimal Sections / Scroll switch: two icon buttons.
+  const modeBtn = (active: boolean) =>
+    `w-11 h-11 rounded-lg flex items-center justify-center cursor-pointer transition-colors duration-150 ${
+      active ? 'bg-accent-deep text-on-accent' : 'text-ink-mute hover:text-ink'
+    }`;
+  const modeToggle = capabilities.display ? (
+    <div className="shrink-0 flex gap-0.5 p-1 rounded-xl bg-surface-sunken border border-edge" role="group" aria-label="Song control mode">
+      <button type="button" className={modeBtn(scrollMode === 'sections')} onClick={() => chooseScrollMode('sections')}
+        aria-pressed={scrollMode === 'sections'} aria-label="Sections: jump to verse, chorus, bridge" title="Sections">
+        <svg viewBox="0 0 20 20" className="w-5 h-5" fill="currentColor" aria-hidden>
+          <rect x="2" y="2" width="7" height="7" rx="2" /><rect x="11" y="2" width="7" height="7" rx="2" />
+          <rect x="2" y="11" width="7" height="7" rx="2" /><rect x="11" y="11" width="7" height="7" rx="2" />
+        </svg>
+      </button>
+      <button type="button" className={modeBtn(scrollMode === 'scroll')} onClick={() => chooseScrollMode('scroll')}
+        aria-pressed={scrollMode === 'scroll'} aria-label="Scroll: drag to move through the song" title="Scroll">
+        <svg viewBox="0 0 20 20" className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+          <path d="M10 2v16M6 6l4-4 4 4M6 14l4 4 4-4" />
+        </svg>
+      </button>
+    </div>
+  ) : null;
+
   const tabBtn = (active: boolean) =>
     `flex-1 h-11 rounded-lg text-sm font-semibold cursor-pointer ${
       active ? 'bg-accent-deep text-on-accent' : 'text-ink-dim hover:text-ink'
@@ -383,21 +410,24 @@ export default function ControllerPad({
     feedback?.ok === true ? 'text-ok' : feedback?.ok === false ? 'text-danger' : 'text-ink-dim';
 
   return (
-    <div style={{ paddingBottom: 'calc(7rem + env(safe-area-inset-bottom))' }}>
-      {/* Songs | Bible */}
+    <div ref={rootRef} style={{ paddingBottom: 'calc(7rem + env(safe-area-inset-bottom))' }}>
+      {/* Songs | Bible, with the minimal Sections/Scroll toggle beside it */}
       {showBible && songsAvailable && (
-        <div className="flex gap-1 p-1 mb-3 rounded-xl bg-surface-sunken border border-edge">
-          <button type="button" className={tabBtn(activeTab === 'songs')} onClick={() => handleTab('songs')} aria-pressed={activeTab === 'songs'}>
-            Songs
-          </button>
-          <button type="button" className={tabBtn(activeTab === 'bible')} onClick={() => handleTab('bible')} aria-pressed={activeTab === 'bible'}>
-            Bible
-          </button>
+        <div className="flex items-center gap-2 mb-2">
+          <div className="flex-1 flex gap-1 p-1 rounded-xl bg-surface-sunken border border-edge">
+            <button type="button" className={tabBtn(activeTab === 'songs')} onClick={() => handleTab('songs')} aria-pressed={activeTab === 'songs'}>
+              Songs
+            </button>
+            <button type="button" className={tabBtn(activeTab === 'bible')} onClick={() => handleTab('bible')} aria-pressed={activeTab === 'bible'}>
+              Bible
+            </button>
+          </div>
+          {activeTab === 'songs' && modeToggle}
         </div>
       )}
 
       {activeTab === 'songs' ? (
-        <div className="space-y-3">
+        <div className="space-y-2">
           {/* Live song + song list + clear in one row, so the controls below
               get the screen. */}
           {songsAvailable && (
@@ -406,6 +436,7 @@ export default function ControllerPad({
                 <div className="text-xs text-ink-mute">Live</div>
                 <div className="truncate font-semibold">{liveTitle || 'Nothing live'}</div>
               </div>
+              {!showBible && modeToggle}
               <button
                 type="button"
                 className="shrink-0 min-h-12 px-4 rounded-xl border border-edge bg-surface-raised text-ink font-semibold cursor-pointer active:bg-surface-hover"
@@ -423,15 +454,6 @@ export default function ControllerPad({
               V1 / Ch / Br…) and Scroll (a big free scrubber). Zoom below both. */}
           {capabilities.display && (
             <>
-              <div className="flex gap-1 p-1 rounded-xl bg-surface-sunken border border-edge" role="group" aria-label="Scroll mode">
-                <button type="button" className={tabBtn(scrollMode === 'sections')} onClick={() => chooseScrollMode('sections')} aria-pressed={scrollMode === 'sections'}>
-                  Sections
-                </button>
-                <button type="button" className={tabBtn(scrollMode === 'scroll')} onClick={() => chooseScrollMode('scroll')} aria-pressed={scrollMode === 'scroll'}>
-                  Scroll
-                </button>
-              </div>
-
               {!liveSongId ? (
                 <p className="px-3 py-8 text-center text-sm text-ink-mute rounded-2xl border border-dashed border-edge">
                   Send a song live to control it from here.
