@@ -576,7 +576,7 @@ export default function ControllerPad({
                 <div className="text-xs text-ink-mute">
                   Live{livePos ? ` · ${livePos.index + 1} of ${livePos.total} in queue` : ''}
                 </div>
-                <div className="text-lg font-semibold leading-snug truncate" title={liveTitle}>{liveTitle || 'Nothing live'}</div>
+                <div className="text-lg md:text-2xl font-semibold leading-snug truncate" title={liveTitle}>{liveTitle || 'Nothing live'}</div>
               </div>
               <div className="flex items-center gap-2">
                 {modeToggle}
@@ -651,7 +651,7 @@ export default function ControllerPad({
                     </button>
                   </div>
                 ) : (
-                  <div className="grid grid-cols-3 gap-2">
+                  <div className="grid grid-cols-3 md:grid-cols-4 gap-2 md:gap-3">
                     {sections.map((sec, i) => {
                       const active = activeBlock === sec.block;
                       return (
@@ -662,12 +662,12 @@ export default function ControllerPad({
                           onClick={() => jumpToSection(sec)}
                           aria-label={`Jump to ${sec.name}${sec.preview ? ': ' + sec.preview : ''}`}
                           aria-pressed={active}
-                          className={`min-h-20 px-2 py-2 rounded-2xl border border-l-4 text-left cursor-pointer transition-colors duration-150 disabled:opacity-40 disabled:cursor-default
+                          className={`min-h-20 md:min-h-28 px-2 py-2 md:px-3 md:py-3 rounded-2xl border border-l-4 text-left cursor-pointer transition-colors duration-150 disabled:opacity-40 disabled:cursor-default
                             ${sectionTone(sec.short)}
                             ${active ? 'bg-accent-deep text-on-accent border-accent' : 'bg-surface-raised text-ink border-edge active:bg-surface-hover'}`}
                         >
-                          <span className="block text-2xl font-bold leading-tight">{sec.short}</span>
-                          <span className={`block text-[11px] leading-snug mt-0.5 line-clamp-2 ${active ? 'text-on-accent/80' : 'text-ink-mute'}`}>
+                          <span className="block text-2xl md:text-3xl font-bold leading-tight">{sec.short}</span>
+                          <span className={`block text-[11px] md:text-sm leading-snug mt-0.5 md:mt-1 line-clamp-2 ${active ? 'text-on-accent/80' : 'text-ink-mute'}`}>
                             {sec.preview || sec.name}
                           </span>
                         </button>
@@ -800,38 +800,40 @@ export default function ControllerPad({
 
       {/* Primary Prev / Next — thumb zone, with the shared result line above */}
       <div ref={barRef} className={`${kb.typing ? 'hidden' : ''} fixed inset-x-0 bottom-0 z-30 bg-black/95 border-t border-edge px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]`}>
-        <p className={`h-5 mb-1 text-sm truncate text-center ${feedbackColor}`} role="status">
-          {feedback?.text ?? ''}
-        </p>
-        {activeTab === 'songs' ? (
-          <div className="flex gap-2">
-            <button type="button" className={btnStep} disabled={!songsAvailable || !prevItem || isBusy('song.prev')} onClick={() => send('song.prev')}
-              aria-label={prevItem ? `Previous song: ${itemTitle(prevItem)}` : 'Previous song (none)'}>
-              <span className="block text-[11px] font-semibold uppercase tracking-wider text-ink-mute">‹ Prev</span>
-              <span className="block text-sm font-semibold leading-tight truncate">
-                {prevItem ? itemTitle(prevItem) : !liveSongId ? 'Nothing live' : liveIdx === -1 ? 'Live song not in queue' : 'Start of queue'}
-              </span>
-            </button>
-            <button type="button" className={`${btnStep} text-right`} disabled={!songsAvailable || !nextItem || isBusy('song.next')} onClick={() => send('song.next')}
-              aria-label={nextItem ? `Next song: ${itemTitle(nextItem)}` : 'Next song (none)'}>
-              <span className="block text-[11px] font-semibold uppercase tracking-wider text-ink-mute">Next ›</span>
-              <span className="block text-sm font-semibold leading-tight truncate">
-                {nextItem ? itemTitle(nextItem) : queue.length ? 'End of queue' : 'Queue is empty'}
-              </span>
-            </button>
-          </div>
-        ) : (
-          <div className="flex gap-2">
-            <button type="button" className={btnPrimary} disabled={isBusy('bible.step', SCROLL_MAX_IN_FLIGHT)}
-              onClick={() => send('bible.step', { dir: -1, send: stepSend })}>
-              ◀ Verse
-            </button>
-            <button type="button" className={btnPrimary} disabled={isBusy('bible.step', SCROLL_MAX_IN_FLIGHT)}
-              onClick={() => send('bible.step', { dir: 1, send: stepSend })}>
-              Verse ▶
-            </button>
-          </div>
-        )}
+        <div className="max-w-xl md:max-w-3xl mx-auto">
+          <p className={`h-5 mb-1 text-sm truncate text-center ${feedbackColor}`} role="status">
+            {feedback?.text ?? ''}
+          </p>
+          {activeTab === 'songs' ? (
+            <div className="flex gap-2">
+              <button type="button" className={btnStep} disabled={!songsAvailable || !prevItem || isBusy('song.prev')} onClick={() => send('song.prev')}
+                aria-label={prevItem ? `Previous song: ${itemTitle(prevItem)}` : 'Previous song (none)'}>
+                <span className="block text-[11px] font-semibold uppercase tracking-wider text-ink-mute">‹ Prev</span>
+                <span className="block text-sm font-semibold leading-tight truncate">
+                  {prevItem ? itemTitle(prevItem) : !liveSongId ? 'Nothing live' : liveIdx === -1 ? 'Live song not in queue' : 'Start of queue'}
+                </span>
+              </button>
+              <button type="button" className={`${btnStep} text-right`} disabled={!songsAvailable || !nextItem || isBusy('song.next')} onClick={() => send('song.next')}
+                aria-label={nextItem ? `Next song: ${itemTitle(nextItem)}` : 'Next song (none)'}>
+                <span className="block text-[11px] font-semibold uppercase tracking-wider text-ink-mute">Next ›</span>
+                <span className="block text-sm font-semibold leading-tight truncate">
+                  {nextItem ? itemTitle(nextItem) : queue.length ? 'End of queue' : 'Queue is empty'}
+                </span>
+              </button>
+            </div>
+          ) : (
+            <div className="flex gap-2">
+              <button type="button" className={btnPrimary} disabled={isBusy('bible.step', SCROLL_MAX_IN_FLIGHT)}
+                onClick={() => send('bible.step', { dir: -1, send: stepSend })}>
+                ◀ Verse
+              </button>
+              <button type="button" className={btnPrimary} disabled={isBusy('bible.step', SCROLL_MAX_IN_FLIGHT)}
+                onClick={() => send('bible.step', { dir: 1, send: stepSend })}>
+                Verse ▶
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Song list sheet: queue / search with Live, + Queue, Notify */}

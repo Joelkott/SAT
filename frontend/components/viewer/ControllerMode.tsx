@@ -233,7 +233,9 @@ export default function ControllerMode({ settingsButton }: { settingsButton: Rea
           Laptop control page offline — commands are paused. Is it open on the laptop?
         </div>
       ) : null}
-      <div className="p-3 max-w-xl mx-auto">
+      {/* Phone: full width. Tablet (iPad): a wider column so tiles and the
+          scrubber use the screen instead of a phone-width strip. */}
+      <div className="p-3 md:p-5 max-w-xl md:max-w-3xl mx-auto">
       <ControllerPad
         token={token}
         capabilities={capabilities}

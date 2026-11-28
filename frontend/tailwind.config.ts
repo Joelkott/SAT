@@ -44,6 +44,12 @@ const config: Config = {
       },
     },
   },
-  plugins: [],
+  plugins: [
+    // `coarse:` = touch screens (iPad, phones): bigger hit targets there only,
+    // so mouse users keep the compact layout.
+    ({ addVariant }: { addVariant: (name: string, def: string) => void }) => {
+      addVariant('coarse', '@media (pointer: coarse)');
+    },
+  ],
 };
 export default config;

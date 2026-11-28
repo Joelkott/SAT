@@ -65,7 +65,7 @@ function SongList({ songs, onSelectSong, selectedSongId, loading, onEdit, onSend
 
   return (
     <div className="bg-surface-raised rounded-xl border border-edge overflow-hidden">
-      <div className="divide-y divide-edge max-h-[540px] overflow-y-auto">
+      <div className="divide-y divide-edge max-h-[540px] md:max-h-[max(540px,calc(100dvh-230px))] overflow-y-auto overscroll-contain">
         {songs.slice(0, visibleCount).map((song) => {
           const selected = selectedSongId === song.id;
           return (
@@ -116,7 +116,7 @@ function SongList({ songs, onSelectSong, selectedSongId, loading, onEdit, onSend
                       setAddedId(song.id);
                       setTimeout(() => setAddedId((cur) => (cur === song.id ? null : cur)), 1200);
                     }}
-                    className={`h-9 w-9 flex items-center justify-center rounded-md border cursor-pointer transition-colors duration-150 ${
+                    className={`h-9 w-9 coarse:h-11 coarse:w-11 flex items-center justify-center rounded-md border cursor-pointer transition-colors duration-150 ${
                       addedId === song.id
                         ? 'border-ok/60 text-ok'
                         : 'border-edge text-ink-dim hover:text-ink hover:border-edge-strong hover:bg-surface-hover'
@@ -133,7 +133,7 @@ function SongList({ songs, onSelectSong, selectedSongId, loading, onEdit, onSend
                       e.stopPropagation();
                       onEdit(song);
                     }}
-                    className="h-9 w-9 flex items-center justify-center rounded-md border border-edge text-ink-dim hover:text-ink hover:border-edge-strong hover:bg-surface-hover cursor-pointer transition-colors duration-150"
+                    className="h-9 w-9 coarse:h-11 coarse:w-11 flex items-center justify-center rounded-md border border-edge text-ink-dim hover:text-ink hover:border-edge-strong hover:bg-surface-hover cursor-pointer transition-colors duration-150"
                     aria-label={`Edit ${song.title}`}
                     title="Edit"
                   >
@@ -146,7 +146,7 @@ function SongList({ songs, onSelectSong, selectedSongId, loading, onEdit, onSend
                       e.stopPropagation();
                       onSendToLive(song);
                     }}
-                    className="h-9 w-9 flex items-center justify-center rounded-md border border-ok/40 text-ok hover:bg-ok/15 hover:border-ok/70 cursor-pointer transition-colors duration-150"
+                    className="h-9 w-9 coarse:h-11 coarse:w-11 flex items-center justify-center rounded-md border border-ok/40 text-ok hover:bg-ok/15 hover:border-ok/70 cursor-pointer transition-colors duration-150"
                     aria-label={`Send ${song.title} to live`}
                     title="Send to Live"
                   >

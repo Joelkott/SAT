@@ -218,7 +218,7 @@ function SongsPanel({ onSongPingChange }: SongsPanelProps, ref: ForwardedRef<Son
 
   // Splitter drag handlers
   useEffect(() => {
-    const handleMouseMove = (e: MouseEvent) => {
+    const handleMouseMove = (e: PointerEvent) => {
       if (!isDragging || !splitContainerRef.current) return;
       const rect = splitContainerRef.current.getBoundingClientRect();
       const pos = (e.clientX - rect.left) / rect.width;
@@ -244,11 +244,14 @@ function SongsPanel({ onSongPingChange }: SongsPanelProps, ref: ForwardedRef<Son
         setLeftWidth(leftWidthRef.current);
       }
     };
-    window.addEventListener('mousemove', handleMouseMove);
-    window.addEventListener('mouseup', handleMouseUp);
+    // Pointer events: mouse on the laptop, finger on an iPad.
+    window.addEventListener('pointermove', handleMouseMove);
+    window.addEventListener('pointerup', handleMouseUp);
+    window.addEventListener('pointercancel', handleMouseUp);
     return () => {
-      window.removeEventListener('mousemove', handleMouseMove);
-      window.removeEventListener('mouseup', handleMouseUp);
+      window.removeEventListener('pointermove', handleMouseMove);
+      window.removeEventListener('pointercancel', handleMouseUp);
+      window.removeEventListener('pointerup', handleMouseUp);
     };
   }, [isDragging, leftWidth]);
 
@@ -1111,9 +1114,9 @@ function SongsPanel({ onSongPingChange }: SongsPanelProps, ref: ForwardedRef<Son
           <div
             role="separator"
             aria-orientation="vertical"
-            className="hidden md:block w-1.5 bg-edge hover:bg-accent/60 rounded-full cursor-col-resize select-none transition-colors duration-150"
-            style={{ minHeight: '100%', cursor: 'col-resize' }}
-            onMouseDown={() => {
+            className="hidden md:block w-1.5 coarse:w-3 bg-edge hover:bg-accent/60 rounded-full cursor-col-resize select-none transition-colors duration-150"
+            style={{ minHeight: '100%', cursor: 'col-resize', touchAction: 'none' }}
+            onPointerDown={() => {
               setIsDragging(true);
               document.body.style.cursor = 'col-resize';
               document.body.style.userSelect = 'none';
@@ -1218,7 +1221,12 @@ function SongsPanel({ onSongPingChange }: SongsPanelProps, ref: ForwardedRef<Son
                   )}
                 </div>
               ) : (
-              <div style={{ width: `${liveFrac * 100}%` }} className="mx-auto relative">
+              <div
+                // At least ~320px (or the whole column when narrower, e.g. iPad
+                // portrait) so the monitor is never a postage stamp.
+                style={{ width: `max(${liveFrac * 100}%, min(100%, 320px))` }}
+                className="mx-auto relative"
+              >
                 {!readOnly && (
                   <button
                     type="button"
