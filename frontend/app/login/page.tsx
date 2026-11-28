@@ -3,13 +3,14 @@
 import { useEffect, useState } from 'react';
 import api from '@/lib/api';
 import { BookOpenIcon, EyeIcon, EyeOffIcon } from '@/components/icons';
+import TeamSelect from '@/components/TeamSelect';
 import { isPhone, FULL_PAGE_KEY, VIEWER_MODE_KEY } from '@/lib/device';
 
 const TEAMS = [
   { value: 'media', label: 'Media' },
   { value: 'worship', label: 'Worship' },
   { value: 'admin', label: 'Admin' },
-  { value: 'guest', label: 'Guest' },
+  { value: 'guest', label: 'Guest', hint: 'View only — no password' },
 ];
 
 export default function LoginPage() {
@@ -70,19 +71,16 @@ export default function LoginPage() {
           </div>
         </div>
         <div>
-          <label htmlFor="u" className="block text-sm font-medium text-ink-dim mb-1.5">Team</label>
-          <select
+          <label id="u-label" htmlFor="u" className="block text-sm font-medium text-ink-dim mb-1.5">Team</label>
+          <TeamSelect
             id="u"
+            labelId="u-label"
             value={username}
-            onChange={(e) => handleTeamChange(e.target.value)}
+            options={TEAMS}
+            placeholder="Select your team"
+            onChange={handleTeamChange}
             autoFocus
-            className="w-full px-4 py-2.5 bg-surface-input text-ink border border-edge rounded-lg hover:border-edge-strong focus:border-accent focus:outline-none placeholder-ink-mute cursor-pointer"
-          >
-            <option value="" disabled>Select your team</option>
-            {TEAMS.map((t) => (
-              <option key={t.value} value={t.value}>{t.label}</option>
-            ))}
-          </select>
+          />
           {/* Lets password managers associate the saved password with the team. */}
           <input type="text" name="username" autoComplete="username" value={username} readOnly hidden />
           {isGuest && (
@@ -99,13 +97,13 @@ export default function LoginPage() {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 autoComplete="current-password"
-                className="w-full pl-4 pr-11 py-2.5 bg-surface-input text-ink border border-edge rounded-lg hover:border-edge-strong focus:border-accent focus:outline-none"
+                className="w-full min-h-12 pl-4 pr-12 py-2.5 bg-surface-input text-ink border border-edge rounded-xl hover:border-edge-strong focus:border-accent focus:outline-none"
               />
               <button
                 type="button"
                 onClick={() => setShowPw((v) => !v)}
                 aria-label={showPw ? 'Hide password' : 'Show password'}
-                className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 rounded-md text-ink-mute hover:text-ink cursor-pointer"
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 w-10 h-10 flex items-center justify-center rounded-lg text-ink-mute hover:text-ink cursor-pointer"
               >
                 {showPw ? <EyeOffIcon className="w-4 h-4" /> : <EyeIcon className="w-4 h-4" />}
               </button>
@@ -118,7 +116,7 @@ export default function LoginPage() {
         <button
           type="submit"
           disabled={loading || !username || (!isGuest && !password)}
-          className="w-full h-11 rounded-lg bg-accent-deep hover:bg-accent text-on-accent font-semibold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+          className="w-full h-12 rounded-xl bg-accent-deep hover:bg-accent text-on-accent font-semibold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
         >
           {loading ? 'Signing in…' : 'Sign in'}
         </button>
