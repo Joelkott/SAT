@@ -126,6 +126,8 @@ export function useRemoteControl(opts: UseRemoteControlOptions): RemoteControl {
   const [state, setState] = useState<RemoteControlState>(INITIAL_STATE);
   const [toast, setToast] = useState<RemoteToast | null>(null);
   const controlIdRef = useRef('');
+  // Latest scrubber drag step applied (see display.scroll below).
+  const scrubSeqRef = useRef<{ d: string; n: number }>({ d: '', n: 0 });
   const leaseRef = useRef('');
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -197,7 +199,18 @@ export function useRemoteControl(opts: UseRemoteControlOptions): RemoteControl {
         // Scrubber: absolute `to` (0–1), or `query` to read the position.
         if (args.query === true) return songs.scrollTo(null, pane);
         if (Number.isInteger(args.block) && (args.block as number) >= 0) return songs.scrollToSection(args.block as number, pane);
-        if (typeof args.to === 'number' && Number.isFinite(args.to)) return songs.scrollTo(args.to, pane);
+        if (typeof args.to === 'number' && Number.isFinite(args.to)) {
+          // Scrubber drags pipeline two commands; drop one that arrives after
+          // a newer one from the same drag (keeps the display on the latest).
+          const d = typeof args.d === 'string' ? args.d : '';
+          const n = typeof args.n === 'number' ? args.n : 0;
+          if (d) {
+            const last = scrubSeqRef.current;
+            if (last.d === d && n <= last.n) return { ok: true, message: 'Superseded' };
+            scrubSeqRef.current = { d, n };
+          }
+          return songs.scrollTo(args.to, pane);
+        }
         return songs.scroll(args.dir === -1 ? -1 : 1, args.amount === 'page' ? 'page' : 'step', pane);
       }
       case 'display.split':

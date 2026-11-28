@@ -218,7 +218,12 @@ export default function ControllerPad({
   const [scrubPos, setScrubPos] = useState<number | null>(null);
   const scrubTarget = useRef<number | null>(null);
   const scrubSent = useRef<number | null>(null);
-  const scrubInFlight = useRef(false);
+  // Up to two scrub commands in flight: the next position is already queued
+  // while the previous one is confirmed (halves the stepping). Each carries
+  // a drag id + sequence so the laptop drops any that arrive out of order.
+  const scrubInFlight = useRef(0);
+  const SCRUB_MAX_IN_FLIGHT = 2;
+  const scrubDrag = useRef({ id: '', n: 0, last: 0 });
   const scrubFailShown = useRef(0);
 
   const scrubFailed = useCallback((text: string) => {
@@ -230,13 +235,18 @@ export default function ControllerPad({
   }, [showFeedback]);
 
   const pumpScrub = useCallback(async () => {
-    if (scrubInFlight.current) return;
+    if (scrubInFlight.current >= SCRUB_MAX_IN_FLIGHT) return;
     const to = scrubTarget.current;
     if (to === null || to === scrubSent.current) return;
-    scrubInFlight.current = true;
+    scrubInFlight.current += 1;
     scrubSent.current = to;
+    const now = Date.now();
+    const drag = scrubDrag.current;
+    if (!drag.id || now - drag.last > 1500) { drag.id = newCommandId().slice(0, 12); drag.n = 0; }
+    drag.last = now;
+    drag.n += 1;
     try {
-      const r = await remoteApi.submit(token, { id: newCommandId(), type: 'display.scroll', args: { to, pane: paneRef.current } });
+      const r = await remoteApi.submit(token, { id: newCommandId(), type: 'display.scroll', args: { to, pane: paneRef.current, d: drag.id, n: drag.n } });
       if (r.status === 'offline') scrubFailed('✗ Control window offline');
       else if (r.status === 'timeout') scrubFailed('? Not confirmed — check the screen');
       else if (r.status !== 'done') scrubFailed(`✗ ${r.message || 'Failed'}`);
@@ -244,7 +254,7 @@ export default function ControllerPad({
       if (errorCode(err) === 'pair_invalid') { onUnpaired(); return; }
       scrubFailed("✗ Couldn't reach the server");
     } finally {
-      scrubInFlight.current = false;
+      scrubInFlight.current -= 1;
     }
     pumpScrub();
   }, [token, onUnpaired, scrubFailed]);
@@ -256,6 +266,7 @@ export default function ControllerPad({
     setScrubPos(to);
     scrubTarget.current = to;
     pumpScrub();
+    pumpScrub(); // fill the second slot too
   }, [pumpScrub]);
 
   // Ask the laptop where the display is (it reopens each song where it was

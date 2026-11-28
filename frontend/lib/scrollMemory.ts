@@ -77,6 +77,9 @@ export function useScrollMemory(storageKey: string | undefined): ScrollMemory {
   const ratios = useRef<number[]>([]);
   // Per pane: a programmatic glide in progress (its destination is saved).
   const pending = useRef<Array<{ top: number; until: number } | null>>([]);
+  // Per pane: the follow animation (one rAF loop that eases toward the latest
+  // target; new targets retarget it instead of restarting a smooth scroll).
+  const follow = useRef<Array<{ target: number; raf: number } | null>>([]);
   // A programmatic scrollTop (and the browser's own clamping when shorter
   // lyrics load) fires scroll events. Saving those would immediately overwrite
   // the position we are in the middle of restoring.
@@ -132,10 +135,12 @@ export function useScrollMemory(storageKey: string | undefined): ScrollMemory {
     restore();
   }, [storageKey, restore]);
 
-  // Never leave saving switched off behind us.
+  // Never leave saving switched off (or a follow animation running) behind us.
   useEffect(() => () => {
     cancelPending();
     suppress.current = false;
+    follow.current.forEach((f) => f && cancelAnimationFrame(f.raf));
+    follow.current = [];
   }, [cancelPending]);
 
   const paneRef = useCallback((index: number) => {
@@ -190,9 +195,38 @@ export function useScrollMemory(storageKey: string | undefined): ScrollMemory {
     const key = appliedKey.current;
     if (key) write(key, ratios.current);
     pending.current[index] = { top: Math.round(top), until: Date.now() + 1500 };
-    // Smooth: scrubber updates arrive a few times a second, and each new
-    // target retargets the glide, so the projector never jumps.
-    el.scrollTo({ top, behavior: 'smooth' });
+    // Ease toward the target, 35% of the remaining distance per frame (a
+    // section jump still glides ~250 ms; a scrubber drag trails by only a few
+    // px — measured ~5 px vs ~25 px with restarted smooth-scrolls). Retargeting mid-glide keeps the motion going,
+    // so a stream of scrubber updates reads as one smooth movement instead of
+    // a series of restarted smooth-scrolls that keep falling behind.
+    const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (reduce || document.visibilityState === 'hidden') {
+      const f = follow.current[index];
+      if (f) cancelAnimationFrame(f.raf);
+      follow.current[index] = null;
+      el.scrollTop = top;
+      return;
+    }
+    const f = follow.current[index];
+    if (f) { f.target = top; return; }
+    const state = { target: top, raf: 0 };
+    follow.current[index] = state;
+    const step = () => {
+      const cur = el.scrollTop;
+      const d = state.target - cur;
+      if (Math.abs(d) < 1 || !el.isConnected) {
+        if (el.isConnected) el.scrollTop = state.target;
+        follow.current[index] = null;
+        return;
+      }
+      const move = d * 0.35;
+      el.scrollTop = cur + (Math.abs(move) < 1 ? Math.sign(d) : move);
+      // Clamped at the end of the range: nothing more to do.
+      if (el.scrollTop === cur) { follow.current[index] = null; return; }
+      state.raf = requestAnimationFrame(step);
+    };
+    state.raf = requestAnimationFrame(step);
   }, []);
 
   const scrollPaneTo = useCallback((index: number, ratio: number) => {

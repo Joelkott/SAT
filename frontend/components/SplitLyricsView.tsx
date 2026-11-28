@@ -96,7 +96,10 @@ export default function SplitLyricsView({ lyrics, zoomLevel, language, textAlign
       const cs = getComputedStyle(blk);
       const lh = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.6 || 0;
       const offset = paneEl.scrollTop + blk.getBoundingClientRect().top - paneEl.getBoundingClientRect().top;
-      const want = Math.max(0, offset - SECTION_CONTEXT_LINES * lh);
+      // Split screen: each pane is short, so the section goes flush to the
+      // pane's top; full screen keeps a little context above it.
+      const contextLines = paneCountRef.current >= 2 ? 0 : SECTION_CONTEXT_LINES;
+      const want = Math.max(0, offset - contextLines * lh);
       // The last sections can't reach the top when the lyrics run out: grow a
       // blank tail just enough that they can (like ProPresenter's empty end).
       let max = paneEl.scrollHeight - paneEl.clientHeight;
