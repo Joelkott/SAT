@@ -169,7 +169,31 @@ export const songsApi = {
     const response = await api.get<SearchResult>(`/search?${params.toString()}`);
     return response.data;
   },
+
+  /** Phone search: top `limit` matches, titles only (no lyrics), so a short
+   *  query stays a few KB instead of megabytes. Retries once on a network
+   *  blip (no response); HTTP errors are thrown straight away. */
+  searchLite: async (query: string, limit = 30): Promise<SearchResult> => {
+    const params = new URLSearchParams({ q: query, limit: String(limit), lite: '1' });
+    const get = () => api.get<SearchResult>(`/search?${params.toString()}`, { timeout: 15000 });
+    try {
+      return (await get()).data;
+    } catch (err: any) {
+      if (err?.response) throw err;
+      await new Promise((r) => setTimeout(r, 800));
+      return (await get()).data;
+    }
+  },
 };
+
+/** A human message for a failed search: offline vs. server trouble. */
+export function searchErrorMessage(err: any): string {
+  const status = err?.response?.status;
+  if (status === 401) return 'Signed out — sign in again to search.';
+  if (status) return `Search failed (server error ${status}) — try again.`;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return 'No internet connection — search needs a connection.';
+  return "Couldn't reach the server — try again.";
+}
 
 // Edit audit log (admin only)
 export interface EditLog {

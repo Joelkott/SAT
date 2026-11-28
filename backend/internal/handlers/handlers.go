@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"strconv"
 	"strings"
 
 	"github.com/gofiber/fiber/v2"
@@ -412,7 +413,7 @@ func (h *Handler) SearchSongs(c *fiber.Ctx) error {
 		songs = reorderByLanguage(songs, languages)
 
 		return c.JSON(typesense.SearchResult{
-			Songs:      songs,
+			Songs:      trimSearchResults(c, songs),
 			TotalFound: len(songs),
 			SearchTime: 0,
 		})
@@ -433,12 +434,11 @@ func (h *Handler) SearchSongs(c *fiber.Ctx) error {
 			songs = reorderByLanguage(songs, languages)
 		}
 		return c.JSON(typesense.SearchResult{
-			Songs:      songs,
+			Songs:      trimSearchResults(c, songs),
 			TotalFound: len(songs),
 			SearchTime: 0,
 		})
 	}
-
 
 	results, err := h.ts.Search(query, languages)
 	if err != nil {
@@ -452,7 +452,33 @@ func (h *Handler) SearchSongs(c *fiber.Ctx) error {
 		results.Songs = reorderByLanguage(results.Songs, languages)
 	}
 
+	results.Songs = trimSearchResults(c, results.Songs)
 	return c.JSON(results)
+}
+
+// trimSearchResults applies the optional ?limit=N (1-200) and ?lite=1 (drop
+// the lyrics) search params. Phones list titles only, and a short query can
+// otherwise match hundreds of songs — megabytes of lyrics over mobile data.
+// Without the params the response is unchanged (the laptop uses the lyrics).
+func trimSearchResults(c *fiber.Ctx, songs []models.Song) []models.Song {
+	if n, err := strconv.Atoi(c.Query("limit")); err == nil && n > 0 {
+		if n > 200 {
+			n = 200
+		}
+		if len(songs) > n {
+			songs = songs[:n]
+		}
+	}
+	if c.Query("lite") == "1" {
+		lite := make([]models.Song, len(songs))
+		for i, s := range songs {
+			s.DisplayLyrics = ""
+			s.MusicMinistryLyrics = ""
+			lite[i] = s
+		}
+		songs = lite
+	}
+	return songs
 }
 
 // filterToLanguages keeps only songs whose Language matches the given preferences (case-insensitive).
@@ -591,7 +617,7 @@ func (h *Handler) ProPresenterStatus(c *fiber.Ctx) error {
 
 	// Check current connection status
 	connected := h.propresenter.IsConnected()
-	
+
 	// If not connected, try a health check
 	if !connected {
 		err := h.propresenter.Health()
@@ -608,7 +634,7 @@ func (h *Handler) ProPresenterStatus(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{
 		"enabled":   true,
 		"connected": connected,
-		"message":   func() string {
+		"message": func() string {
 			if connected {
 				return "ProPresenter is connected"
 			}
@@ -624,16 +650,16 @@ func (h *Handler) ProPresenterLibrary(c *fiber.Ctx) error {
 	}
 
 	query := c.Query("q", "")
-	
+
 	var items []propresenter.LibraryItem
 	var err error
-	
+
 	if query != "" {
 		items, err = h.propresenter.SearchLibrary(query)
 	} else {
 		items, err = h.propresenter.GetLibrary()
 	}
-	
+
 	if err != nil {
 		log.Printf("Error fetching ProPresenter library: %v", err)
 		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
@@ -673,8 +699,8 @@ func (h *Handler) ProPresenterSendToQueue(c *fiber.Ctx) error {
 		SongID       string `json:"song_id"`
 		SongTitle    string `json:"song_title"`
 		PlaylistName string `json:"playlist_name"` // optional, uses settings if not provided
-		ThemeName    string `json:"theme_name"`     // optional, theme to apply to the song
-		Lyrics       string `json:"lyrics"`         // optional, not used anymore
+		ThemeName    string `json:"theme_name"`    // optional, theme to apply to the song
+		Lyrics       string `json:"lyrics"`        // optional, not used anymore
 	}
 
 	if err := c.BodyParser(&req); err != nil {
@@ -721,7 +747,7 @@ func (h *Handler) ProPresenterSendToQueue(c *fiber.Ctx) error {
 	if playlistUUID == "" || playlistUUID == "00000000-0000-0000-0000-000000000000" {
 		playlistUUID = settings.LivePlaylistUUID
 	}
-	
+
 	playlistName := req.PlaylistName
 	if playlistName == "" {
 		playlistName = settings.ProPresenterPlaylist
@@ -793,7 +819,7 @@ func (h *Handler) ProPresenterTrigger(c *fiber.Ctx) error {
 	}
 
 	uuid := req.UUID
-	
+
 	// If no UUID, try to find by title
 	if uuid == "" && req.SongTitle != "" {
 		item, err := h.propresenter.FindSongByTitle(req.SongTitle)
@@ -852,7 +878,7 @@ func (h *Handler) ProPresenterClear(c *fiber.Ctx) error {
 	}
 
 	layer := c.Query("layer", "slide")
-	
+
 	if err := h.propresenter.ClearLayer(layer); err != nil {
 		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
 	}
@@ -884,7 +910,7 @@ func (h *Handler) UpdateSettings(c *fiber.Ctx) error {
 	if err != nil {
 		log.Printf("Error updating settings: %v", err)
 		return c.Status(500).JSON(fiber.Map{
-			"error": "Failed to update settings",
+			"error":   "Failed to update settings",
 			"details": err.Error(),
 		})
 	}

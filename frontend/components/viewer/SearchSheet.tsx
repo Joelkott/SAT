@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { queueApi, songsApi, Song } from '@/lib/api';
+import { queueApi, songsApi, Song, searchErrorMessage } from '@/lib/api';
 import { useKeyboard } from '@/lib/useKeyboard';
 
 interface SearchSheetProps {
@@ -44,13 +44,13 @@ export default function SearchSheet({ open, onClose, readOnly, onPick, onQueued,
     const t = setTimeout(async () => {
       setIsSearching(true);
       try {
-        const res = await songsApi.search(q);
+        const res = await songsApi.searchLite(q, MAX_RESULTS);
         if (!alive) return;
         setResults((res.songs || []).slice(0, MAX_RESULTS));
         setError('');
       } catch (err) {
         console.error('Error searching songs:', err);
-        if (alive) setError('Search failed — check the connection.');
+        if (alive) setError(searchErrorMessage(err));
       } finally {
         if (alive) setIsSearching(false);
       }
