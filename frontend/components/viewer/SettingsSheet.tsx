@@ -15,12 +15,13 @@ interface SettingsSheetProps {
   onFont: (delta: number) => void;
   wakeLockSupported: boolean;
   onSignOut: () => void;
+  onFullPage?: () => void;
 }
 
 // Everything that isn't lyrics or song navigation lives here, so the viewer
 // can give the screen to the lyrics.
 export default function SettingsSheet({
-  open, onClose, mode, onMode, guest, role, fontSize, fontMin, fontMax, onFont, wakeLockSupported, onSignOut,
+  open, onClose, mode, onMode, guest, role, fontSize, fontMin, fontMax, onFont, wakeLockSupported, onSignOut, onFullPage,
 }: SettingsSheetProps) {
   if (!open) return null;
 
@@ -50,13 +51,22 @@ export default function SettingsSheet({
             <div>
               <div className="text-xs font-semibold text-ink-mute uppercase tracking-wider mb-2">Mode</div>
               <div className="flex gap-1 p-1 rounded-lg bg-surface-sunken border border-edge">
-                <button type="button" className={segBtn(mode === 'viewer')} onClick={() => onMode('viewer')} aria-pressed={mode === 'viewer'}>
-                  Viewer
-                </button>
                 <button type="button" className={segBtn(mode === 'controller')} onClick={() => onMode('controller')} aria-pressed={mode === 'controller'}>
-                  Controller
+                  Remote control
+                </button>
+                <button type="button" className={segBtn(mode === 'viewer')} onClick={() => onMode('viewer')} aria-pressed={mode === 'viewer'}>
+                  Songbook
                 </button>
               </div>
+              {onFullPage && (
+                <button
+                  type="button"
+                  onClick={onFullPage}
+                  className="mt-2 min-h-11 text-sm text-ink-mute hover:text-ink underline underline-offset-4 cursor-pointer"
+                >
+                  Open the full control page
+                </button>
+              )}
             </div>
           )}
 

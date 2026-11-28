@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import api from '@/lib/api';
 import { BookOpenIcon, EyeIcon, EyeOffIcon } from '@/components/icons';
+import { isPhone, FULL_PAGE_KEY, VIEWER_MODE_KEY } from '@/lib/device';
 
 const TEAMS = [
   { value: 'media', label: 'Media' },
@@ -41,10 +42,14 @@ export default function LoginPage() {
       localStorage.setItem('sat-token', res.data.token);
       localStorage.setItem('sat-role', res.data.role);
       localStorage.setItem('sat-last-team', username);
+      // Every sign-in offers the phone choice (Remote control / Songbook) again.
+      localStorage.removeItem(VIEWER_MODE_KEY);
+      sessionStorage.removeItem(FULL_PAGE_KEY);
       // Only same-site paths: "/viewer" ok; "//evil.com", "/\evil.com" and "https://…" are not
       // (browsers treat a backslash after the leading slash like a second slash).
       const next = new URLSearchParams(window.location.search).get('next') || '';
-      window.location.href = next.startsWith('/') && !next.startsWith('//') && !next.startsWith('/\\') ? next : '/';
+      const safeNext = next.startsWith('/') && !next.startsWith('//') && !next.startsWith('/\\') ? next : '';
+      window.location.href = safeNext || (isPhone() ? '/viewer' : '/');
     } catch (err: any) {
       setError(err?.response?.data?.error || 'Login failed — check the connection.');
     } finally {

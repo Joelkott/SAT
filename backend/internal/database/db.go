@@ -368,6 +368,26 @@ func (db *DB) GetAllSongs() ([]models.Song, error) {
 	return songs, nil
 }
 
+// GetSongIndex returns every song's id/title/language/artist (no lyrics),
+// sorted by title.
+func (db *DB) GetSongIndex() ([]models.SongSummary, error) {
+	rows, err := db.Query(`SELECT id, title, language, artist FROM songs ORDER BY lower(title), id`)
+	if err != nil {
+		return nil, fmt.Errorf("error getting song index: %w", err)
+	}
+	defer rows.Close()
+
+	songs := []models.SongSummary{}
+	for rows.Next() {
+		var s models.SongSummary
+		if err := rows.Scan(&s.ID, &s.Title, &s.Language, &s.Artist); err != nil {
+			return nil, fmt.Errorf("error scanning song index: %w", err)
+		}
+		songs = append(songs, s)
+	}
+	return songs, rows.Err()
+}
+
 // SearchSongs performs a DB search with optional language filter and text query.
 // If query is empty, only language filtering is applied.
 func (db *DB) SearchSongs(query string, languages []string) ([]models.Song, error) {

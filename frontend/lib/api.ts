@@ -76,6 +76,13 @@ api.interceptors.response.use(
   }
 );
 
+export interface SongSummary {
+  id: string;
+  title: string;
+  language: string;
+  artist?: string;
+}
+
 export interface Song {
   id: string;
   title: string;
@@ -127,6 +134,12 @@ export const songsApi = {
   // Get all songs
   getAll: async (): Promise<Song[]> => {
     const response = await api.get<Song[]>('/songs');
+    return response.data || [];
+  },
+
+  // Every song without lyrics, sorted by title — for listing all songs on a phone.
+  getIndex: async (): Promise<SongSummary[]> => {
+    const response = await api.get<SongSummary[]>('/songs/index');
     return response.data || [];
   },
 

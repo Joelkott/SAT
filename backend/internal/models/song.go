@@ -19,6 +19,15 @@ type Song struct {
 	UpdatedAt           time.Time `json:"updated_at" db:"updated_at"`
 }
 
+// SongSummary is the lyrics-free row of the song index, for listing every
+// song on a phone without downloading ~5MB of lyrics.
+type SongSummary struct {
+	ID       string  `json:"id"`
+	Title    string  `json:"title"`
+	Language string  `json:"language"`
+	Artist   *string `json:"artist,omitempty"`
+}
+
 type CreateSongRequest struct {
 	Title               string  `json:"title"`
 	FileName            *string `json:"file_name,omitempty"`

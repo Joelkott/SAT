@@ -65,3 +65,5 @@ frontend/.next/
 
 # UAT server env (lives only on the VPS)
 .env.uat
+.vercel
+.env*

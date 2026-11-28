@@ -258,6 +258,17 @@ func (h *Handler) GetAllSongs(c *fiber.Ctx) error {
 	return c.JSON(songs)
 }
 
+// GetSongIndex lists every song without lyrics (phone songbook).
+// GET /api/songs/index
+func (h *Handler) GetSongIndex(c *fiber.Ctx) error {
+	songs, err := h.db.GetSongIndex()
+	if err != nil {
+		log.Printf("Error getting song index: %v", err)
+		return c.Status(500).JSON(fiber.Map{"error": "Failed to retrieve songs"})
+	}
+	return c.JSON(songs)
+}
+
 // UpdateSong updates an existing song
 func (h *Handler) UpdateSong(c *fiber.Ctx) error {
 	id := c.Params("id")

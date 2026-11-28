@@ -12,6 +12,7 @@ import PairPanel from '@/components/remote/PairPanel';
 import { PAIR_KEY } from '@/lib/remote';
 import api from '@/lib/api';
 import { getRole, type Role } from '@/lib/role';
+import { isPhone, FULL_PAGE_KEY } from '@/lib/device';
 
 type Tab = 'songs' | 'bible';
 
@@ -35,6 +36,9 @@ export default function Home() {
   const bibleRef = useRef<BiblePanelHandle>(null);
   useEffect(() => {
     if (!localStorage.getItem('sat-token')) window.location.href = '/login';
+    // Phones get the phone view (Remote control / Songbook) unless they chose
+    // the full page from there.
+    else if (isPhone() && !sessionStorage.getItem(FULL_PAGE_KEY)) window.location.replace('/viewer');
     else { setAuthed(true); setRole(getRole()); }
   }, []);
   // Phone remote control: only team roles that can drive outputs (never guest).

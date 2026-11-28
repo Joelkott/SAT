@@ -248,6 +248,7 @@ func main() {
 	// Songs CRUD
 	api.Post("/songs", h.CreateSong)
 	api.Get("/songs", h.GetAllSongs)
+	api.Get("/songs/index", h.GetSongIndex) // before /songs/:id, which would capture "index"
 	api.Get("/songs/:id", h.GetSong)
 	api.Put("/songs/:id", h.UpdateSong)
 	api.Delete("/songs/:id", auth.RequireAdmin, h.DeleteSong)

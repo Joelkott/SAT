@@ -4,14 +4,15 @@ import { useEffect, useState } from 'react';
 import ViewerMode from '@/components/viewer/ViewerMode';
 import ControllerMode from '@/components/viewer/ControllerMode';
 import SettingsSheet from '@/components/viewer/SettingsSheet';
+import ModeChooser from '@/components/viewer/ModeChooser';
 import { SlidersIcon } from '@/components/icons';
 import { getRole, isGuest, Role } from '@/lib/role';
 import { PAIR_KEY } from '@/lib/remote';
 import { useWakeLock } from '@/lib/useWakeLock';
+import { FULL_PAGE_KEY, VIEWER_MODE_KEY as MODE_KEY } from '@/lib/device';
 
 type Mode = 'viewer' | 'controller';
 
-const MODE_KEY = 'sat-viewer-mode';
 const FONT_KEY = 'sat-viewer-font';
 const FONT_DEFAULT = 22;
 const FONT_MIN = 14;
@@ -23,7 +24,8 @@ const clampFont = (n: number) => Math.min(FONT_MAX, Math.max(FONT_MIN, n));
 export default function ViewerPage() {
   const [authed, setAuthed] = useState(false);
   const [role, setRole] = useState<Role>('');
-  const [mode, setMode] = useState<Mode>('viewer');
+  // null until chosen: sign-in clears the stored mode so the choice is offered.
+  const [mode, setMode] = useState<Mode | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [fontSize, setFontSize] = useState(FONT_DEFAULT);
   const { supported: wakeLockSupported } = useWakeLock(true);
@@ -40,7 +42,7 @@ export default function ViewerPage() {
       setMode('viewer');
     } else {
       const stored = localStorage.getItem(MODE_KEY);
-      setMode(stored === 'controller' ? 'controller' : 'viewer');
+      setMode(stored === 'controller' || stored === 'viewer' ? stored : null);
     }
     const storedFont = Number(localStorage.getItem(FONT_KEY));
     if (storedFont) setFontSize(clampFont(storedFont));
@@ -63,6 +65,11 @@ export default function ViewerPage() {
     localStorage.setItem(MODE_KEY, m);
   };
 
+  const handleFullPage = () => {
+    try { sessionStorage.setItem(FULL_PAGE_KEY, '1'); } catch {}
+    window.location.href = '/';
+  };
+
   const handleSignOut = () => {
     localStorage.removeItem('sat-token');
     localStorage.removeItem('sat-role');
@@ -72,6 +79,17 @@ export default function ViewerPage() {
 
   if (!authed) {
     return <div className="min-h-[100dvh] bg-black" />;
+  }
+
+  if (mode === null && !guest) {
+    return (
+      <div
+        className="min-h-[100dvh] bg-black text-ink"
+        style={{ paddingTop: 'env(safe-area-inset-top)', paddingBottom: 'env(safe-area-inset-bottom)' }}
+      >
+        <ModeChooser onChoose={handleMode} onFullPage={handleFullPage} />
+      </div>
+    );
   }
 
   const settingsButton = (
@@ -99,7 +117,7 @@ export default function ViewerPage() {
       <SettingsSheet
         open={showSettings}
         onClose={() => setShowSettings(false)}
-        mode={guest ? 'viewer' : mode}
+        mode={guest ? 'viewer' : mode ?? 'viewer'}
         onMode={(m) => { handleMode(m); setShowSettings(false); }}
         guest={guest}
         role={role}
@@ -109,6 +127,7 @@ export default function ViewerPage() {
         onFont={handleFont}
         wakeLockSupported={wakeLockSupported}
         onSignOut={handleSignOut}
+        onFullPage={guest ? undefined : handleFullPage}
       />
     </div>
   );
