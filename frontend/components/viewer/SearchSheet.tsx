@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { queueApi, songsApi, Song } from '@/lib/api';
+import { useKeyboard } from '@/lib/useKeyboard';
 
 interface SearchSheetProps {
   open: boolean;
@@ -17,6 +18,7 @@ const MAX_RESULTS = 30;
 // list — too large for a phone). Tap a result to browse it locally; non-guest
 // roles also get "+ Queue".
 export default function SearchSheet({ open, onClose, readOnly, onPick, onQueued }: SearchSheetProps) {
+  const kb = useKeyboard();
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<Song[]>([]);
   const [isSearching, setIsSearching] = useState(false);
@@ -73,7 +75,14 @@ export default function SearchSheet({ open, onClose, readOnly, onPick, onQueued 
       <div className="absolute inset-0 bg-black/60" onClick={onClose} />
       <div
         className="fixed inset-x-0 bottom-0 max-h-[80dvh] overflow-y-auto rounded-t-2xl bg-surface-raised border-t border-edge"
-        style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
+        style={{
+          // Sit above the on-screen keyboard so results aren't hidden behind it.
+          bottom: kb.inset,
+          // Only the real viewport change moves the sheet (never focus alone),
+              // so a tap on Done/Live can't shift the sheet mid-tap.
+              maxHeight: kb.visibleHeight ? Math.round(kb.visibleHeight * (kb.inset ? 0.94 : 0.8)) : undefined,
+          paddingBottom: kb.inset ? 0 : 'env(safe-area-inset-bottom)',
+        }}
       >
         <div className="sticky top-0 flex items-center gap-2 px-3 py-2 bg-surface-raised border-b border-edge">
           <input

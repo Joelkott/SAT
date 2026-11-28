@@ -5,6 +5,7 @@ import { queueApi, songsApi, QueueItem, Song, SongSummary } from '@/lib/api';
 import { LyricBlocks, useLyricSpacing, INDIC_EXTRA } from '@/components/lyricsFormat';
 import QueueSheet from '@/components/viewer/QueueSheet';
 import SearchSheet from '@/components/viewer/SearchSheet';
+import { useKeyboard } from '@/lib/useKeyboard';
 
 interface ViewerModeProps {
   readOnly: boolean;
@@ -20,6 +21,9 @@ type ListTab = 'queue' | 'all';
 // or search and read its lyrics. Purely for viewing — nothing here follows or
 // changes what's on the projector.
 export default function ViewerMode({ readOnly, fontSize, settingsButton }: ViewerModeProps) {
+  // While typing (e.g. the All songs filter) the bottom bar steps aside so the
+  // list keeps the little space the keyboard leaves.
+  const kb = useKeyboard();
   const [song, setSong] = useState<Song | null>(null);
   const [queue, setQueue] = useState<QueueItem[]>([]);
   const [queueLoaded, setQueueLoaded] = useState(false);
@@ -284,7 +288,7 @@ export default function ViewerMode({ readOnly, fontSize, settingsButton }: Viewe
       </div>
 
       {/* Bottom bar: one row, one-handed, ≥48px targets */}
-      <div className="fixed inset-x-0 bottom-0 z-30 bg-black/95 border-t border-edge px-3 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+      <div className={`${kb.typing ? 'hidden' : ''} fixed inset-x-0 bottom-0 z-30 bg-black/95 border-t border-edge px-3 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]`}>
         <div className="flex gap-2">
           <button type="button" className={barBtn} onClick={() => handleStep(-1)} disabled={stepList.length === 0} aria-label="Previous song">
             ‹

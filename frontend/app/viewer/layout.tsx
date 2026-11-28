@@ -7,6 +7,9 @@ export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
   viewportFit: 'cover',
+  // Android Chrome: shrink the page when the keyboard opens instead of
+  // covering it (iOS ignores this; lib/useKeyboard handles iOS).
+  interactiveWidget: 'resizes-content',
   themeColor: '#000000',
 };
 

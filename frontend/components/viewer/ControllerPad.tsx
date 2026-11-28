@@ -16,6 +16,7 @@ import { BellIcon } from '@/components/icons';
 import ScrollScrubber from '@/components/viewer/ScrollScrubber';
 import { parseSections, Section } from '@/lib/sections';
 import { hapticTick } from '@/lib/haptics';
+import { useKeyboard } from '@/lib/useKeyboard';
 
 interface ControllerPadProps {
   token: string;
@@ -119,6 +120,8 @@ export default function ControllerPad({
   // Bible
   const [reference, setReference] = useState('');
   const referenceInputRef = useRef<HTMLInputElement>(null);
+  // On-screen keyboard: sheets sit above it, the Prev/Next bar steps aside.
+  const kb = useKeyboard();
   // Re-render every 30s so "2 min ago" stays true.
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -185,6 +188,14 @@ export default function ControllerPad({
   };
 
   const isBusy = (key: string, max = 1) => disabled || (pending[key] || 0) >= max;
+
+  // Live from the song list: close the keyboard and the sheet first, so the
+  // operator lands back on the main screen (sections / scroll for that song).
+  const goLive = (songId: string, key: string) => {
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    setShowSongs(false);
+    send('song.live', { song_id: songId }, key);
+  };
 
   // ===== Scroll scrubber =====
   // Absolute positions (0 = top, 1 = end). At most one command in flight; while
@@ -401,6 +412,9 @@ export default function ControllerPad({
     e.preventDefault();
     const ref = reference.trim();
     if (!ref) return;
+    // Close the keyboard so the result line (in the bottom bar) and the
+    // on-screen card are visible again.
+    referenceInputRef.current?.blur();
     send('bible.send', { reference: ref, target: 'auto' });
   };
 
@@ -628,7 +642,7 @@ export default function ControllerPad({
                   <li key={`${b.reference}-${b.at}-${i}`}>
                     <button
                       type="button"
-                      onClick={() => { setReference(b.reference); referenceInputRef.current?.focus(); }}
+                      onClick={() => setReference(b.reference)}
                       className="w-full min-h-14 px-3 py-2 text-left bg-surface-raised active:bg-surface-hover cursor-pointer"
                       aria-label={`${b.reference}, shown ${timeAgo(b.at, now)}. Put it in the reference box`}
                     >
@@ -649,7 +663,7 @@ export default function ControllerPad({
       )}
 
       {/* Primary Prev / Next — thumb zone, with the shared result line above */}
-      <div ref={barRef} className="fixed inset-x-0 bottom-0 z-30 bg-black/95 border-t border-edge px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+      <div ref={barRef} className={`${kb.typing ? 'hidden' : ''} fixed inset-x-0 bottom-0 z-30 bg-black/95 border-t border-edge px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]`}>
         <p className={`h-5 mb-1 text-sm truncate text-center ${feedbackColor}`} role="status">
           {feedback?.text ?? ''}
         </p>
@@ -690,7 +704,15 @@ export default function ControllerPad({
           <div className="absolute inset-0 bg-black/60" onClick={() => setShowSongs(false)} />
           <div
             className="fixed inset-x-0 bottom-0 max-h-[85dvh] flex flex-col rounded-t-2xl bg-surface-raised border-t border-edge"
-            style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
+            style={{
+              // Ride above the keyboard and fit what's still visible, so search
+              // results show between the search box and the keyboard.
+              bottom: kb.inset,
+              // Only the real viewport change moves the sheet (never focus alone),
+              // so a tap on Done/Live can't shift the sheet mid-tap.
+              maxHeight: kb.visibleHeight ? Math.round(kb.visibleHeight * (kb.inset ? 0.94 : 0.85)) : undefined,
+              paddingBottom: kb.inset ? 0 : 'env(safe-area-inset-bottom)',
+            }}
           >
             <div className="flex items-center gap-2 px-3 py-2 border-b border-edge">
               <div className="flex-1 flex gap-1 p-0.5 rounded-lg bg-surface-sunken border border-edge">
@@ -728,7 +750,7 @@ export default function ControllerPad({
                               <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-live text-white">LIVE</span>
                             )}
                             <button type="button" className={`${rowBtn} text-accent-hover`} disabled={isBusy(liveKey)}
-                              onClick={() => send('song.live', { song_id: item.song_id }, liveKey)}>
+                              onClick={() => goLive(item.song_id, liveKey)}>
                               Live
                             </button>
                             <button type="button" className={`${rowBtn} text-danger`} disabled={isBusy(removeKey)}
@@ -764,7 +786,7 @@ export default function ControllerPad({
                         <li key={song.id} className="flex items-center gap-1">
                           {titleButton({ id: song.id, title: song.title }, song.language)}
                           <button type="button" className={`${rowBtn} text-accent-hover`} disabled={isBusy(liveKey)}
-                            onClick={() => send('song.live', { song_id: song.id }, liveKey)}>
+                            onClick={() => goLive(song.id, liveKey)}>
                             Live
                           </button>
                           <button type="button" className={`${rowBtn} text-accent-hover`} disabled={isBusy(addKey)}
