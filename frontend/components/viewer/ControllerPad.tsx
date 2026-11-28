@@ -355,10 +355,14 @@ export default function ControllerPad({
       if (Math.abs(next - cur) >= 1) setScrubHeight(next);
     };
     const raf = requestAnimationFrame(fit);
+    // Anything above changing height (e.g. an update bar appearing) refits too.
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => requestAnimationFrame(fit)) : null;
+    ro?.observe(document.body);
     window.addEventListener('resize', fit);
     window.visualViewport?.addEventListener('resize', fit);
     return () => {
       cancelAnimationFrame(raf);
+      ro?.disconnect();
       window.removeEventListener('resize', fit);
       window.visualViewport?.removeEventListener('resize', fit);
     };

@@ -247,6 +247,12 @@ export default function Display() {
         setScrollCmd((s) => ({ seq: s.seq + 1, to, pane }));
         dropHighlightIn(pane); // free scrolling leaves the chosen section behind
       }
+      // The control page is reloading for a new version: follow it, so the
+      // two never run mismatched code. Song, layout and position restore.
+      if (data?.type === 'reload') {
+        window.location.reload();
+        return;
+      }
       if (data?.type === 'split' && (data.action === 'add' || data.action === 'remove')) {
         setSplitCmd((s) => ({ seq: s.seq + 1, action: data.action }));
       }

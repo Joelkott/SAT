@@ -5,6 +5,7 @@ import ViewerMode from '@/components/viewer/ViewerMode';
 import ControllerMode from '@/components/viewer/ControllerMode';
 import SettingsSheet from '@/components/viewer/SettingsSheet';
 import ModeChooser from '@/components/viewer/ModeChooser';
+import UpdateBanner from '@/components/UpdateBanner';
 import { SlidersIcon } from '@/components/icons';
 import { getRole, isGuest, Role } from '@/lib/role';
 import { PAIR_KEY } from '@/lib/remote';
@@ -108,6 +109,7 @@ export default function ViewerPage() {
       className="min-h-[100dvh] bg-black text-ink overflow-x-clip"
       style={{ paddingTop: 'env(safe-area-inset-top)', paddingBottom: 'env(safe-area-inset-bottom)' }}
     >
+      <UpdateBanner />
       {mode === 'controller' && !guest ? (
         <ControllerMode settingsButton={settingsButton} />
       ) : (

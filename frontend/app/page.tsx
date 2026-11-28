@@ -1,5 +1,7 @@
 'use client';
 
+import UpdateBanner from '@/components/UpdateBanner';
+
 import { useState, useEffect, useRef } from 'react';
 import SongsPanel, { type SongsPanelHandle } from '@/components/SongsPanel';
 import BiblePanel, { type BiblePanelHandle } from '@/components/bible/BiblePanel';
@@ -51,6 +53,7 @@ export default function Home() {
 
   return (
     <div className="min-h-screen bg-surface text-ink">
+      <UpdateBanner withDisplay />
       {/* App bar */}
       <header className="sticky top-0 z-30 h-14 border-b border-edge bg-surface/85 backdrop-blur-md">
         <div className="h-full px-3 sm:px-6 flex items-center gap-2 sm:gap-4">
