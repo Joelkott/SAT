@@ -26,6 +26,9 @@ export default function ScrollScrubber({ value, disabled, onScrub, onCommit, cla
   const [dragging, setDragging] = useState(false);
   const lastDetent = useRef<number | null>(null);
   const latest = useRef(0);
+  // Grabbing the thumb itself: keep the finger's offset on it, so picking it
+  // up never moves the display (continuity with a section jump, etc.).
+  const grabOffset = useRef<number | null>(null);
 
   const ratioAt = (clientY: number) => {
     const el = trackRef.current;
@@ -56,11 +59,22 @@ export default function ScrollScrubber({ value, disabled, onScrub, onCommit, cla
     setDragging(true);
     lastDetent.current = null;
     hapticTick('light'); // acknowledges the grab (and unlocks iOS haptics for the gesture)
-    move(ratioAt(e.clientY));
+    const at = ratioAt(e.clientY);
+    const el = trackRef.current;
+    const travel = el ? Math.max(1, el.getBoundingClientRect().height - 2 * THUMB_HALF_PX) : 1;
+    if (value !== null && Math.abs(at - value) * travel <= THUMB_HALF_PX) {
+      grabOffset.current = at - value; // on the thumb: hold position
+      latest.current = value;
+      lastDetent.current = Math.round(value * DETENTS);
+      return;
+    }
+    grabOffset.current = null; // on the track: jump there
+    move(at);
   };
   const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
     if (!dragging) return;
-    move(ratioAt(e.clientY));
+    const at = ratioAt(e.clientY);
+    move(clamp01(grabOffset.current === null ? at : at - grabOffset.current));
   };
   const end = (e: PointerEvent<HTMLDivElement>) => {
     if (!dragging) return;

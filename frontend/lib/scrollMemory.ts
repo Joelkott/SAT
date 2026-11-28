@@ -37,6 +37,14 @@ function read(key: string): number[] {
   }
 }
 
+/** The pane's full scroll travel. One scale for everything — saved offsets,
+ *  section jumps and the phone's scrubber — so switching between them never
+ *  jumps. (A section jump's blank tail, when present, is part of it until the
+ *  song changes.) */
+function lyricsMax(el: HTMLElement): number {
+  return Math.max(0, el.scrollHeight - el.clientHeight);
+}
+
 function write(key: string, ratios: number[]) {
   try {
     localStorage.setItem(key, JSON.stringify(ratios.map((r) => Number(r.toFixed(4)))));
@@ -54,8 +62,10 @@ export interface ScrollMemory {
    *  or there is nothing to scroll. The resulting scroll events save the new
    *  position through onPaneScroll as usual. */
   scrollPane: (index: number, px: number) => boolean;
-  /** scroll box `index` to `ratio` of its travel (0 = top, 1 = end), smoothly. */
+  /** scroll box `index` to `ratio` of the lyrics (0 = top, 1 = end), smoothly. */
   scrollPaneTo: (index: number, ratio: number) => boolean;
+  /** scroll box `index` to `top` px, smoothly (section jumps; may use the tail). */
+  scrollPaneToPx: (index: number, top: number) => boolean;
 }
 
 /**
@@ -65,6 +75,8 @@ export interface ScrollMemory {
 export function useScrollMemory(storageKey: string | undefined): ScrollMemory {
   const elements = useRef<Array<HTMLElement | null>>([]);
   const ratios = useRef<number[]>([]);
+  // Per pane: a programmatic glide in progress (its destination is saved).
+  const pending = useRef<Array<{ top: number; until: number } | null>>([]);
   // A programmatic scrollTop (and the browser's own clamping when shorter
   // lyrics load) fires scroll events. Saving those would immediately overwrite
   // the position we are in the middle of restoring.
@@ -88,7 +100,7 @@ export function useScrollMemory(storageKey: string | undefined): ScrollMemory {
   const apply = useCallback(() => {
     elements.current.forEach((el, i) => {
       if (!el) return;
-      const max = el.scrollHeight - el.clientHeight;
+      const max = lyricsMax(el);
       el.scrollTop = max > 0 ? Math.min(max, (ratios.current[i] || 0) * max) : 0;
     });
   }, []);
@@ -143,8 +155,16 @@ export function useScrollMemory(storageKey: string | undefined): ScrollMemory {
       cb = (e: { currentTarget: HTMLElement }) => {
         if (suppress.current) return;
         const el = e.currentTarget;
-        const max = el.scrollHeight - el.clientHeight;
-        ratios.current[index] = max > 0 ? el.scrollTop / max : 0;
+        // During a programmatic glide the destination is already saved; don't
+        // let the in-between positions overwrite it (a phone reading the
+        // position mid-glide must get where the display is going).
+        const pend = pending.current[index];
+        if (pend) {
+          if (Date.now() < pend.until && Math.abs(el.scrollTop - pend.top) > 2) return;
+          pending.current[index] = null;
+        }
+        const max = lyricsMax(el);
+        ratios.current[index] = max > 0 ? Math.min(1, el.scrollTop / max) : 0;
         // Written straight away (the payload is a few bytes) so the offset is
         // already on disk when the operator switches song mid-scroll, and is
         // always filed under the song that was actually on screen.
@@ -163,20 +183,39 @@ export function useScrollMemory(storageKey: string | undefined): ScrollMemory {
     return true;
   }, []);
 
+  // Glide to `top` and save the destination now (on the lyrics-only scale).
+  const glideTo = useCallback((index: number, el: HTMLElement, top: number) => {
+    const max = lyricsMax(el);
+    ratios.current[index] = max > 0 ? Math.min(1, Math.max(0, top / max)) : 0;
+    const key = appliedKey.current;
+    if (key) write(key, ratios.current);
+    pending.current[index] = { top: Math.round(top), until: Date.now() + 1500 };
+    // Smooth: scrubber updates arrive a few times a second, and each new
+    // target retargets the glide, so the projector never jumps.
+    el.scrollTo({ top, behavior: 'smooth' });
+  }, []);
+
   const scrollPaneTo = useCallback((index: number, ratio: number) => {
     const el = elements.current[index];
     if (!el) return false;
-    const max = el.scrollHeight - el.clientHeight;
+    const max = lyricsMax(el);
     if (max <= 0) return false;
-    // Smooth: scrubber updates arrive a few times a second, and each new
-    // target retargets the glide, so the projector never jumps.
-    el.scrollTo({ top: Math.min(1, Math.max(0, ratio)) * max, behavior: 'smooth' });
+    glideTo(index, el, Math.min(1, Math.max(0, ratio)) * max);
     return true;
-  }, []);
+  }, [glideTo]);
+
+  const scrollPaneToPx = useCallback((index: number, top: number) => {
+    const el = elements.current[index];
+    if (!el) return false;
+    const full = el.scrollHeight - el.clientHeight;
+    if (full <= 0) return false;
+    glideTo(index, el, Math.min(full, Math.max(0, top)));
+    return true;
+  }, [glideTo]);
 
   // Stable identity so callers can list it as an effect dependency.
   return useMemo(
-    () => ({ paneRef, onPaneScroll, restore, scrollPane, scrollPaneTo }),
-    [paneRef, onPaneScroll, restore, scrollPane, scrollPaneTo]
+    () => ({ paneRef, onPaneScroll, restore, scrollPane, scrollPaneTo, scrollPaneToPx }),
+    [paneRef, onPaneScroll, restore, scrollPane, scrollPaneTo, scrollPaneToPx]
   );
 }

@@ -104,11 +104,11 @@ export default function SplitLyricsView({ lyrics, zoomLevel, language, textAlign
         tail.style.height = `${Math.ceil((parseFloat(tail.style.height) || 0) + want - max)}px`;
         max = paneEl.scrollHeight - paneEl.clientHeight;
       }
-      if (max > 0) scrollMemory.scrollPaneTo(p, want / max);
+      if (max > 0) scrollMemory.scrollPaneToPx(p, want);
       return;
     }
-    // Free scrolling maps 0–100% onto the lyrics alone, so drop that pane's tail.
-    if (tail) tail.style.height = '0px';
+    // The tail (if a jump added one) stays until the song changes: removing it
+    // here would shift the scale under the scrubber and jump the text.
     if (typeof scrollCommand.to === 'number') {
       scrollMemory.scrollPaneTo(p, scrollCommand.to);
       return;
@@ -358,7 +358,7 @@ export default function SplitLyricsView({ lyrics, zoomLevel, language, textAlign
             <div className="p-4 sm:p-6 md:p-8 lg:p-12">
               {renderLyrics(index)}
             </div>
-            <div ref={(el) => { tailRefs.current[index] = el; }} aria-hidden style={{ height: 0 }} />
+            <div ref={(el) => { tailRefs.current[index] = el; }} data-jump-tail aria-hidden style={{ height: 0 }} />
             
             {/* Individual pane remove button (shows on hover, only if more than 1 pane) */}
             {panes.length > 1 && (

@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { queueApi, songsApi, QueueItem, Song } from '@/lib/api';
+import { queueApi, songsApi, QueueItem, Song, searchErrorMessage } from '@/lib/api';
 import {
   remoteApi,
   songPingApi,
@@ -269,8 +269,10 @@ export default function ControllerPad({
       const n = /(\d+) panes?/.exec(r.message || '');
       if (n) setPaneCount(Math.max(1, Math.min(8, Number(n[1]))));
       if (scrubInFlight.current || p !== paneRef.current) return;
+      const exact = /@(\d(?:\.\d+)?)/.exec(r.message || '');
       const m = /(\d+)%/.exec(r.message || '');
-      if (m) setScrubPos(Math.min(100, Number(m[1])) / 100);
+      if (exact) setScrubPos(Math.min(1, Math.max(0, Number(exact[1]))));
+      else if (m) setScrubPos(Math.min(100, Number(m[1])) / 100);
     } catch {}
   }, [token]);
 
@@ -285,6 +287,8 @@ export default function ControllerPad({
   const chooseScrollMode = (m: ScrollMode) => {
     setScrollMode(m);
     try { localStorage.setItem(SCROLL_MODE_KEY, m); } catch {}
+    // Continuity: the bar opens wherever the display is now (e.g. on V3).
+    if (m === 'scroll' && liveSongId) queryPos();
   };
   const [sections, setSections] = useState<Section[] | null>(null); // null = loading
   // Section last jumped to, per pane (each pane is steered on its own).
@@ -367,7 +371,7 @@ export default function ControllerPad({
     await send('display.scroll', { block: sec.block, pane: selPane }, 'section');
     // The display glides there; read back where it landed for the scrubber.
     if (posTimer.current) clearTimeout(posTimer.current);
-    posTimer.current = setTimeout(() => queryPos(), 900);
+    posTimer.current = setTimeout(() => queryPos(), 400);
   };
 
   // Steer another pane: its own position and highlighted section.
@@ -474,13 +478,13 @@ export default function ControllerPad({
     const t = setTimeout(async () => {
       setIsSearching(true);
       try {
-        const res = await songsApi.search(q);
+        const res = await songsApi.searchLite(q, MAX_RESULTS);
         if (!alive) return;
         setResults((res.songs || []).slice(0, MAX_RESULTS));
         setSearchError('');
       } catch (err) {
         console.error('Error searching songs:', err);
-        if (alive) setSearchError('Search failed — check the connection.');
+        if (alive) setSearchError(searchErrorMessage(err));
       } finally {
         if (alive) setIsSearching(false);
       }

@@ -799,19 +799,21 @@ function SongsPanel({ onSongPingChange }: SongsPanelProps, ref: ForwardedRef<Son
       return 1;
     }
   };
-  // Reply format phones parse: "37% · 2 panes".
-  const positionReply = (pct: number, panes: number) => `${pct}% · ${panes} ${panes === 1 ? 'pane' : 'panes'}`;
+  // Reply format phones parse: "37% · 2 panes · @0.3712" (whole % first for
+  // older phones; the exact ratio after @ keeps the scrubber from nudging).
+  const positionReply = (ratio: number, panes: number) =>
+    `${Math.round(ratio * 100)}% · ${panes} ${panes === 1 ? 'pane' : 'panes'} · @${ratio.toFixed(4)}`;
 
   const scrollTo = async (ratio: number | null, pane = 0): Promise<PanelResult> => {
     if (isGuest()) return VIEW_ONLY;
     const songId = remoteLiveSong()?.id;
     if (!songId) return { ok: false, message: 'Nothing live to scroll' };
     const panes = displayPaneCount(songId);
-    if (ratio === null) return { ok: true, message: positionReply(Math.round(displayPosition(songId, pane) * 100), panes) };
+    if (ratio === null) return { ok: true, message: positionReply(displayPosition(songId, pane), panes) };
     const to = Math.min(1, Math.max(0, ratio));
     setLiveSectionBlock(null);
     displayChannelRef.current?.postMessage({ type: 'scroll', to, pane });
-    return { ok: true, message: positionReply(Math.round(to * 100), panes) };
+    return { ok: true, message: positionReply(to, panes) };
   };
 
   const scrollToSection = async (block: number, pane = 0): Promise<PanelResult> => {
